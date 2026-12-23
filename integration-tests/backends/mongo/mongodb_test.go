@@ -224,7 +224,7 @@ func TestResultTypes(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, value := range []interface{}{
-		true, "text",
+		true, "text", "null", `{"b": 1, "a": [12345678901234567890]}`, `{"a": 1} text`,
 		int(-1), int8(-8), int16(-16), int32(-32), int64(math.MinInt64),
 		uint(1), uint8(8), uint16(16), uint32(math.MaxUint32), uint64(math.MaxInt64),
 		float32(0.5), float64(0.25),
