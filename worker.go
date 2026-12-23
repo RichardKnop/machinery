@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -64,10 +65,13 @@ func (worker *Worker) LaunchAsync(errorsChan chan<- error) {
 	if queue == "" {
 		queue = cnf.DefaultQueue
 	}
-	settings := []any{
-		"broker", RedactURL(cnf.Broker),
-		"result_backend", RedactURL(cnf.ResultBackend),
-		"queue", queue,
+	settings := []any{"queue", queue}
+	// They are empty if the broker or backend was created with addresses or a client instead
+	if cnf.Broker != "" {
+		settings = append(settings, "broker", RedactURL(cnf.Broker))
+	}
+	if cnf.ResultBackend != "" {
+		settings = append(settings, "result_backend", RedactURL(cnf.ResultBackend))
 	}
 	if cnf.AMQP != nil {
 		settings = append(settings, slog.Group("amqp",
@@ -467,10 +471,23 @@ func (worker *Worker) PreConsumeHandler() bool {
 	return worker.preConsumeHandler(worker)
 }
 
+// RedactURL removes credentials, and everything after the host. If there are several URLs or
+// credentials with special characters, only the last host is returned.
 func RedactURL(urlString string) string {
 	u, err := url.Parse(urlString)
-	if err != nil {
-		return urlString
+	if err == nil && u.Host != "" && !strings.Contains(u.Path, "@") {
+		return fmt.Sprintf("%s://%s", u.Scheme, u.Host)
 	}
-	return fmt.Sprintf("%s://%s", u.Scheme, u.Host)
+
+	// Not a URL, for example password@host:port, which the Redis broker and backend support
+	scheme, address, found := strings.Cut(urlString, "://")
+	if !found {
+		scheme, address = "", urlString
+	}
+	address = address[strings.LastIndex(address, "@")+1:]
+	address, _, _ = strings.Cut(address, "/")
+	if scheme == "" {
+		return address
+	}
+	return scheme + "://" + address
 }
