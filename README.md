@@ -62,12 +62,11 @@ Machinery v1 is no longer maintained and does not receive security fixes. Its co
 go get github.com/RichardKnop/machinery@v1.10.8
 ```
 
-First, you will need to define some tasks. Look at sample tasks in `v2/example/tasks/tasks.go` to see a few examples.
+First, you will need to define some tasks. Look at sample tasks in `example/tasks/tasks.go` to see a few examples.
 
 Second, you will need to launch a worker process with one of these commands:
 
 ```sh
-cd v2/
 go run example/amqp/main.go worker
 go run example/redigo/main.go worker // Redis with redigo driver
 go run example/go-redis/main.go worker // Redis with Go Redis driver
@@ -78,7 +77,6 @@ go run example/go-redis/main.go worker // Redis with Go Redis driver
 Finally, once you have a worker running and waiting for tasks to consume, send some tasks with one of these commands:
 
 ```sh
-cd v2
 go run example/amqp/main.go send
 go run example/redigo/main.go send // Redis with redigo driver
 go run example/go-redis/main.go send // Redis with Go Redis driver
@@ -90,7 +88,7 @@ You will be able to see the tasks being processed asynchronously by the worker:
 
 ### Configuration
 
-The [config](/v2/config/config.go) package has convenience methods for loading configuration from environment variables or a YAML file. For example, load configuration from environment variables:
+The [config](/config/config.go) package has convenience methods for loading configuration from environment variables or a YAML file. For example, load configuration from environment variables:
 
 ```go
 cnf, err := config.NewFromEnvironment()
@@ -324,13 +322,13 @@ If you wish to expire the records, you can configure the `TTL` field in AWS admi
 
 Redis related configuration. Not necessary if you are using other backend.
 
-See: [config](/v2/config/config.go) (TODO)
+See: [config](/config/config.go) (TODO)
 
 #### GCPPubSub
 
 GCPPubSub related configuration. Not necessary if you are using other backend.
 
-See: [config](/v2/config/config.go) (TODO)
+See: [config](/config/config.go) (TODO)
 
 ### Custom Logger
 

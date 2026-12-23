@@ -17,9 +17,6 @@ jobs:
     name: Unit tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: v2
     steps:
       - uses: actions/checkout@v7
         with:
@@ -27,7 +24,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: stable
-          cache-dependency-path: v2/go.sum
+          cache-dependency-path: go.sum
       - run: go test ./...
 
   integration:
