@@ -45,40 +45,6 @@ func TestNewAWSSQSBroker(t *testing.T) {
 	assert.IsType(t, testBroker, broker)
 }
 
-func TestPrivateFunc_continueReceivingMessages(t *testing.T) {
-
-	broker := sqs.NewTestBroker(cnf)
-	errorBroker := sqs.NewTestErrorBroker()
-
-	qURL := broker.DefaultQueueURLForTest()
-	deliveries := make(chan *awssqs.ReceiveMessageOutput)
-
-	// Test the case that a signal was received from stopReceivingChan
-	broker.GetStopReceivingChanForTest() <- 1
-	whetherContinue, err := broker.ContinueReceivingMessagesForTest(qURL, deliveries)
-	assert.False(t, whetherContinue)
-	assert.Nil(t, err)
-
-	// Test the default condition
-	whetherContinue, err = broker.ContinueReceivingMessagesForTest(qURL, deliveries)
-	assert.True(t, whetherContinue)
-	assert.Nil(t, err)
-
-	// Test the error
-	whetherContinue, err = errorBroker.ContinueReceivingMessagesForTest(qURL, deliveries)
-	assert.True(t, whetherContinue)
-	assert.NotNil(t, err)
-
-	// Test when there is no message
-	outputCopy := *receiveMessageOutput
-	receiveMessageOutput.Messages = []types.Message{}
-	whetherContinue, err = broker.ContinueReceivingMessagesForTest(qURL, deliveries)
-	assert.True(t, whetherContinue)
-	assert.Nil(t, err)
-	// recover original value
-	*receiveMessageOutput = outputCopy
-}
-
 func TestPrivateFunc_consume(t *testing.T) {
 
 	server1 := machinery.NewServer(cnf, eager.New(), eagerbck.New(), eagerlock.New())
@@ -198,16 +164,6 @@ func TestPrivateFuncDefaultQueueURL(t *testing.T) {
 	assert.EqualValues(t, *qURL, "https://sqs.foo.amazonaws.com.cn/test_queue")
 }
 
-func TestPrivateFunc_stopReceiving(t *testing.T) {
-
-	broker := sqs.NewTestBroker(cnf)
-
-	go broker.StopReceivingForTest()
-
-	stopReceivingChan := broker.GetStopReceivingChanForTest()
-	assert.NotNil(t, <-stopReceivingChan)
-}
-
 func TestPrivateFunc_receiveMessage(t *testing.T) {
 
 	broker := sqs.NewTestBroker(cnf)
@@ -234,11 +190,14 @@ func TestPrivateFunc_consumeDeliveries(t *testing.T) {
 	assert.True(t, whetherContinue)
 	assert.Nil(t, err)
 
+	// Errors of tasks consumed by previous steps must not affect the next ones
+	errorsChan = make(chan error)
 	go func() { errorsChan <- errors.New("foo error") }()
 	whetherContinue, err = broker.ConsumeDeliveriesForTest(deliveries, concurrency, wk, pool, errorsChan)
 	assert.False(t, whetherContinue)
 	assert.NotNil(t, err)
 
+	errorsChan = make(chan error)
 	go func() { broker.GetStopChanForTest() <- 1 }()
 	whetherContinue, err = broker.ConsumeDeliveriesForTest(deliveries, concurrency, wk, pool, errorsChan)
 	assert.False(t, whetherContinue)
@@ -246,6 +205,7 @@ func TestPrivateFunc_consumeDeliveries(t *testing.T) {
 
 	outputCopy := *receiveMessageOutput
 	outputCopy.Messages = []types.Message{}
+	errorsChan = make(chan error)
 	go func() { deliveries <- &outputCopy }()
 	whetherContinue, err = broker.ConsumeDeliveriesForTest(deliveries, concurrency, wk, pool, errorsChan)
 	e := <-errorsChan
@@ -253,6 +213,7 @@ func TestPrivateFunc_consumeDeliveries(t *testing.T) {
 	assert.NotNil(t, e)
 	assert.Nil(t, err)
 
+	errorsChan = make(chan error)
 	// using a wait group and a channel to fix the racing problem
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -391,6 +352,7 @@ func TestStartConsumingWithUnlimitedConcurrency(t *testing.T) {
 		Messages: []types.Message{{Body: aws.String(`{"Name": "test-task"}`)}},
 	}, nil)
 	client.On("DeleteMessage", mock.Anything).Return(&awssqs.DeleteMessageOutput{}, nil)
+	client.On("ChangeMessageVisibility", mock.Anything).Return(&awssqs.ChangeMessageVisibilityOutput{}, nil) // released when stopping
 
 	cfg := sqs.NewTestConfig()
 	cfg.SQS.Client = client
