@@ -18,6 +18,11 @@ type slogLogger struct {
 
 // write has to be called directly by the exported methods, to find the code calling them
 func (l *slogLogger) write(message func() string) {
+	l.writeRecord(4, message)
+}
+
+// writeRecord skips a number of stack frames to find the source, starting with runtime.Callers
+func (l *slogLogger) writeRecord(skip int, message func() string, args ...any) {
 	logger := l.logger
 	if logger == nil {
 		logger = slog.Default()
@@ -29,8 +34,9 @@ func (l *slogLogger) write(message func() string) {
 	}
 
 	var pcs [1]uintptr
-	runtime.Callers(3, pcs[:]) // skip Callers, write and the method calling it
+	runtime.Callers(skip, pcs[:])
 	record := slog.NewRecord(time.Now(), l.level, strings.TrimSuffix(message(), "\n"), pcs[0])
+	record.Add(args...)
 	_ = logger.Handler().Handle(ctx, record)
 }
 

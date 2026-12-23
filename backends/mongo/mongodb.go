@@ -330,7 +330,7 @@ func (b *Backend) connect() error {
 
 	// Results can still be stored without the index, but they do not expire
 	if err := b.createMongoIndexes(database); err != nil {
-		log.ERROR.Printf("Failed to create MongoDB indexes: %s", err)
+		log.Error("Failed to create MongoDB indexes", "error", err)
 	}
 	return nil
 }

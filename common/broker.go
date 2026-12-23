@@ -113,13 +113,13 @@ func (b *Broker) StopConsuming() {
 	// Stop the retry closure earlier
 	select {
 	case b.retryStopChan <- 1:
-		log.WARNING.Print("Stopping retry closure.")
+		log.Warn("Stopping retries")
 	default:
 	}
 	// Notifying the stop channel stops consuming of messages
 	b.stopOnce.Do(func() {
 		close(b.stopChan)
-		log.WARNING.Print("Stop channel")
+		log.Warn("Stopping consuming of messages")
 	})
 }
 

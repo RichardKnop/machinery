@@ -25,7 +25,7 @@ var Closure = func() func(chan int) {
 			durationString := fmt.Sprintf("%vs", retryIn)
 			duration, _ := time.ParseDuration(durationString)
 
-			log.WARNING.Printf("Retrying in %v seconds", retryIn)
+			log.Warn("Retrying", "retry_in", duration)
 
 			select {
 			case <-stopChan:

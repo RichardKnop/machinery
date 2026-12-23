@@ -3,6 +3,7 @@ package log
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	stdlog "log"
 	"log/slog"
 	"os"
@@ -115,7 +116,7 @@ func TestFatal(t *testing.T) {
 func TestCustomLogger(t *testing.T) {
 	restore(t)
 
-	var all, debug, info, warning, errors, fatal bytes.Buffer
+	var all, debug, info, warning, errs, fatal bytes.Buffer
 	Set(stdlog.New(&all, "", 0))
 	logAll()
 	assert.Equal(t, "1%\na 2\nb 3\nc\nd\n", all.String())
@@ -123,9 +124,40 @@ func TestCustomLogger(t *testing.T) {
 	SetDebug(stdlog.New(&debug, "", 0))
 	SetInfo(stdlog.New(&info, "", 0))
 	SetWarning(stdlog.New(&warning, "", 0))
-	SetError(stdlog.New(&errors, "", 0))
+	SetError(stdlog.New(&errs, "", 0))
 	SetFatal(stdlog.New(&fatal, "", 0))
 	logAll()
 	assert.Equal(t, []string{"1%\n", "a 2\n", "b 3\n", "c\n", "d\n"},
-		[]string{debug.String(), info.String(), warning.String(), errors.String(), fatal.String()})
+		[]string{debug.String(), info.String(), warning.String(), errs.String(), fatal.String()})
+}
+
+func TestFunctions(t *testing.T) {
+	restore(t)
+
+	logAll := func() {
+		Debug("a", "app", "debug")
+		Info("b", "app", "info")
+		Warn("c", "app", "warn")
+		Error("d", "app", "error")
+	}
+
+	var out bytes.Buffer
+	SetSlog(slog.New(slog.NewJSONHandler(&out, &slog.HandlerOptions{AddSource: true, Level: slog.LevelDebug})))
+	logAll()
+	assert.Equal(t, []entry{
+		{Level: "DEBUG", Msg: "a", App: "debug"},
+		{Level: "INFO", Msg: "b", App: "info"},
+		{Level: "WARN", Msg: "c", App: "warn"},
+		{Level: "ERROR", Msg: "d", App: "error"},
+	}, readEntries(t, &out))
+
+	// Custom loggers get attributes as text
+	var custom, warning bytes.Buffer
+	Set(stdlog.New(&custom, "", 0))
+	SetWarning(stdlog.New(&warning, "", 0))
+	logAll()
+	Error("e")
+	Error("f", "error", errors.New("two words"), slog.Group("g", "msg", 1))
+	assert.Equal(t, "a app=debug\nb app=info\nd app=error\ne\nf error=\"two words\" g.msg=1\n", custom.String())
+	assert.Equal(t, "c app=warn\n", warning.String())
 }

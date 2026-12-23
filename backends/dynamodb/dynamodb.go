@@ -52,7 +52,7 @@ func New(cnf *config.Config) (iface.Backend, error) {
 	// Check if needed tables exist
 	err := backend.checkRequiredTablesIfExist()
 	if err != nil {
-		log.FATAL.Printf("Failed to prepare tables. Error: %v", err)
+		log.Error("Failed to prepare tables", "error", err)
 	}
 
 	return backend, nil
@@ -68,7 +68,7 @@ func (b *Backend) InitGroup(groupUUID string, taskUUIDs []string) error {
 	}
 	av, err := attributevalue.MarshalMap(meta)
 	if err != nil {
-		log.ERROR.Printf("Error when marshaling Dynamodb attributes. Err: %v", err)
+		log.Error("Failed to marshal a group", "group_uuid", groupUUID, "error", err)
 		return err
 	}
 	input := &dynamodb.PutItemInput{
@@ -78,7 +78,7 @@ func (b *Backend) InitGroup(groupUUID string, taskUUIDs []string) error {
 	_, err = b.client.PutItem(context.TODO(), input)
 
 	if err != nil {
-		log.ERROR.Printf("Got error when calling PutItem: %v; Error: %v", input, err)
+		log.Error("Failed to store a group", "group_uuid", groupUUID, "error", err)
 		return err
 	}
 	return nil
@@ -220,7 +220,7 @@ func (b *Backend) getStates(tasksToFetch []string) ([]*tasks.TaskState, error) {
 		// Check if there were any tasks that were not fetched. If so, retry with exponential backoff.
 		if len(unfetchedTaskIDs) > 0 {
 			backoffDuration := time.Duration(math.Pow(2, float64(attempt))) * time.Second
-			log.DEBUG.Printf("Unable to fetch [%d] keys on attempt [%d]. Sleeping for [%s]", len(unfetchedTaskIDs), attempt+1, backoffDuration)
+			log.Debug("Unable to fetch all keys, retrying", "missing", len(unfetchedTaskIDs), "attempt", attempt+1, "retry_in", backoffDuration)
 			time.Sleep(backoffDuration)
 		}
 	}
@@ -334,12 +334,12 @@ func (b *Backend) getGroupMeta(groupUUID string) (*tasks.GroupMeta, error) {
 		ConsistentRead: aws.Bool(true),
 	})
 	if err != nil {
-		log.ERROR.Printf("Error when getting group [%s]. Error: [%s]", groupUUID, err)
+		log.Error("Failed to get a group", "group_uuid", groupUUID, "error", err)
 		return nil, err
 	}
 	item, err := b.unmarshalGroupMetaGetItemResult(result)
 	if err != nil {
-		log.ERROR.Printf("Failed to unmarshal item. Error: [%s], Result: [%+v]", err, result)
+		log.Error("Failed to unmarshal a group", "group_uuid", groupUUID, "error", err)
 		return nil, err
 	}
 	return item, nil
@@ -477,13 +477,13 @@ func (b *Backend) updateToFailureStateWithError(taskState *tasks.TaskState) erro
 func (b *Backend) unmarshalGroupMetaGetItemResult(result *dynamodb.GetItemOutput) (*tasks.GroupMeta, error) {
 	if result == nil {
 		err := errors.New("task state is nil")
-		log.ERROR.Printf("Got error when unmarshal map. Error: %v", err)
+		log.Error("Failed to unmarshal an item", "error", err)
 		return nil, err
 	}
 	item := tasks.GroupMeta{}
 	err := attributevalue.UnmarshalMap(result.Item, &item)
 	if err != nil {
-		log.ERROR.Printf("Got error when unmarshal map. Error: %v", err)
+		log.Error("Failed to unmarshal an item", "error", err)
 		return nil, err
 	}
 	return &item, err
@@ -492,13 +492,13 @@ func (b *Backend) unmarshalGroupMetaGetItemResult(result *dynamodb.GetItemOutput
 func (b *Backend) unmarshalTaskStateGetItemResult(result *dynamodb.GetItemOutput) (*tasks.TaskState, error) {
 	if result == nil {
 		err := errors.New("task state is nil")
-		log.ERROR.Printf("Got error when unmarshal map. Error: %v", err)
+		log.Error("Failed to unmarshal an item", "error", err)
 		return nil, err
 	}
 	state := tasks.TaskState{}
 	err := attributevalue.UnmarshalMap(result.Item, &state)
 	if err != nil {
-		log.ERROR.Printf("Got error when unmarshal map. Error: %v", err)
+		log.Error("Failed to unmarshal an item", "error", err)
 		return nil, err
 	}
 	decodeResultValues(&state)
@@ -528,7 +528,7 @@ func decodeResultValues(taskState *tasks.TaskState) {
 		decoder := json.NewDecoder(strings.NewReader(value))
 		decoder.UseNumber()
 		if err := decoder.Decode(&decoded); err != nil {
-			log.WARNING.Printf("Failed to decode a result of task %s: %s", taskState.TaskUUID, err)
+			log.Warn("Failed to decode a result", "task_uuid", taskState.TaskUUID, "error", err)
 			continue
 		}
 		result.Value = decoded

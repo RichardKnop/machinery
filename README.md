@@ -329,19 +329,17 @@ Logs are written using the default logger of [`log/slog`](https://pkg.go.dev/log
 slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug})))
 ```
 
+Details such as task UUIDs and errors are logged as attributes, for example `task_uuid`, `group_uuid`, `queue` and `error`.
+
 To use another `*slog.Logger` for Machinery only, call `SetSlog` of the `github.com/RichardKnop/machinery/v2/log` package:
 
 ```go
 log.SetSlog(logger.With("component", "machinery"))
 ```
 
-Other logging libraries can be used with a `slog` handler, for example [`zapslog`](https://pkg.go.dev/go.uber.org/zap/exp/zapslog) for `zap`. You can also implement the [`Logger`](https://pkg.go.dev/github.com/RichardKnop/machinery/v2/log#Logger) interface, which `*log.Logger` of the standard library does too, and set it for all levels:
+Other logging libraries can be used with a `slog` handler, for example [`zapslog`](https://pkg.go.dev/go.uber.org/zap/exp/zapslog) for `zap`.
 
-```go
-log.Set(myCustomLogger)
-```
-
-`SetDebug`, `SetInfo`, `SetWarning`, `SetError` and `SetFatal` set it for a single level.
+Loggers set with `log.Set`, `log.SetError` and similar functions still work and get attributes as text, but these functions are deprecated, as are `log.INFO`, `log.ERROR` and the other loggers of each level.
 
 ### Server
 

@@ -122,7 +122,7 @@ func (b *BackendGR) TriggerChord(groupUUID string) (bool, error) {
 	}
 	defer func() {
 		if _, err := m.Unlock(); err != nil {
-			log.WARNING.Printf("Failed to unlock %s: %s", m.Name(), err)
+			log.Warn("Failed to unlock a mutex", "name", m.Name(), "error", err)
 		}
 	}()
 
@@ -279,7 +279,7 @@ func (b *BackendGR) getStates(taskUUIDs ...string) ([]*tasks.TaskState, error) {
 		decoder := json.NewDecoder(bytes.NewReader(stateBytes))
 		decoder.UseNumber()
 		if err1 = decoder.Decode(taskState); err1 != nil {
-			log.ERROR.Print(err1)
+			log.Error("Failed to read a task state", "error", err1)
 			return taskStates, err1
 		}
 		taskStates[i] = taskState

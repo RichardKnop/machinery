@@ -16,7 +16,7 @@ func NewFromYaml(cnfPath string, keepReloading bool) (*Config, error) {
 		return nil, err
 	}
 
-	log.INFO.Printf("Successfully loaded config from file %s", cnfPath)
+	log.Info("Successfully loaded config from a file", "path", cnfPath)
 
 	if keepReloading {
 		// Open a goroutine to watch remote changes forever
@@ -28,7 +28,7 @@ func NewFromYaml(cnfPath string, keepReloading bool) (*Config, error) {
 				// Attempt to reload the config
 				newCnf, newErr := fromFile(cnfPath)
 				if newErr != nil {
-					log.WARNING.Printf("Failed to reload config from file %s: %v", cnfPath, newErr)
+					log.Warn("Failed to reload config from a file", "path", cnfPath, "error", newErr)
 					continue
 				}
 

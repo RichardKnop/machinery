@@ -82,7 +82,7 @@ func (asyncResult *AsyncResult) Touch() ([]reflect.Value, error) {
 	// Purge state if we are using AMQP backend
 	if asyncResult.backend.IsAMQP() && asyncResult.taskState.IsCompleted() {
 		if err := asyncResult.backend.PurgeState(asyncResult.taskState.TaskUUID); err != nil {
-			log.WARNING.Printf("Failed to purge state of task %s: %s", asyncResult.taskState.TaskUUID, err)
+			log.Warn("Failed to purge state of a task", "task_uuid", asyncResult.taskState.TaskUUID, "error", err)
 		}
 	}
 
