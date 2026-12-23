@@ -450,6 +450,7 @@ func (b *BrokerGR) nextDelayedTask(key string) (result []byte, err error) {
 
 			// https://redis.io/commands/zrangebyscore
 			ctx := context.Background()
+			//nolint:staticcheck // The command replacing it needs Redis 6.2
 			items, err = tx.ZRevRangeByScore(ctx, key, &redis.ZRangeBy{
 				Min: "0", Max: strconv.FormatInt(now, 10), Offset: 0, Count: 1,
 			}).Result()
