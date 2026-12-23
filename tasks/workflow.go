@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/google/uuid"
 )
@@ -34,7 +35,8 @@ func (group *Group) GetUUIDs() []string {
 }
 
 // NewChain creates a new chain of tasks to be processed one by one, passing
-// results unless task signatures are set to be immutable
+// results unless task signatures are set to be immutable. Success callbacks which are already
+// set on the tasks are kept.
 func NewChain(signatures ...*Signature) (*Chain, error) {
 	// Auto generate task UUIDs if needed
 	for _, signature := range signatures {
@@ -44,9 +46,12 @@ func NewChain(signatures ...*Signature) (*Chain, error) {
 		}
 	}
 
-	for i := len(signatures) - 1; i > 0; i-- {
-		if i > 0 {
-			signatures[i-1].OnSuccess = []*Signature{signatures[i]}
+	for i := 1; i < len(signatures); i++ {
+		previous, next := signatures[i-1], signatures[i]
+		// Creating a chain again with the same signatures must not run tasks twice
+		if !slices.Contains(previous.OnSuccess, next) {
+			// Clip makes sure that a slice of the caller is not changed
+			previous.OnSuccess = append(slices.Clip(previous.OnSuccess), next)
 		}
 	}
 
