@@ -1162,7 +1162,13 @@ if err != nil {
 
 ### Upgrading
 
+#### From v2.3.0
+
+* If you restrict Redis commands using ACLs, allow workers to use `EVAL` and `EVALSHA`. They are needed for delayed tasks and retries.
+
 #### From v2.2.0
+
+Read the section above too.
 
 * With Pub/Sub, upgrade workers before applications sending delayed tasks. Older workers ignore the `ETA` and would run them straight away. See [Delayed Tasks](#delayed-tasks) for limits.
 * Pub/Sub workers now respect their concurrency. Increase it if they relied on running more tasks.
@@ -1171,7 +1177,7 @@ if err != nil {
 
 #### From v2.1.0
 
-Read the section above too.
+Read the sections above too.
 
 * If you create the MongoDB or Pub/Sub client yourself, change the import to `go.mongodb.org/mongo-driver/v2` or `cloud.google.com/go/pubsub/v2`.
 * MongoDB 4.4 or newer is required.
