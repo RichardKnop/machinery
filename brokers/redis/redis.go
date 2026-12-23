@@ -74,7 +74,7 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 	}
 
 	if concurrency < 1 {
-		concurrency = runtime.NumCPU() * 2
+		concurrency = runtime.GOMAXPROCS(0) * 2
 	}
 
 	b.Broker.StartConsuming(consumerTag, concurrency, taskProcessor)
