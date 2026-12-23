@@ -12,7 +12,7 @@ linters:
         - (*os.File).Close
         - (net.Conn).Close
         - (net.Listener).Close
-        - (*go.mongodb.org/mongo-driver/mongo.Cursor).Close
+        - (*go.mongodb.org/mongo-driver/v2/mongo.Cursor).Close
         - (*github.com/RichardKnop/machinery/v2/common.AMQPConnector).Close
     staticcheck:
       checks:
@@ -27,9 +27,6 @@ linters:
         - -QF1008 # embedded fields in selectors
   exclusions:
     rules:
-      # Migrating to v2 of this module needs larger changes
-      - linters: [staticcheck]
-        text: 'SA1019: .*go.mongodb.org/mongo-driver'
       - linters: [errcheck]
         path: (_test\.go|testenv/)
 

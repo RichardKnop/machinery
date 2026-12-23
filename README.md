@@ -257,7 +257,7 @@ Set `ResultBackend` to a [MongoDB connection string](https://www.mongodb.com/doc
 backend, err := mongobackend.New(cnf)
 ```
 
-To use your own client, set it in the `MongoDB` field of the configuration.
+MongoDB 4.4 or newer is required. To use your own client, set it in the `MongoDB` field of the configuration. It has to be a client of `go.mongodb.org/mongo-driver/v2`.
 
 ##### DynamoDB
 
