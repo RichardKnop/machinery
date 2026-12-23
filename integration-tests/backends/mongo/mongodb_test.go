@@ -1,6 +1,7 @@
 package mongo_test
 
 import (
+	"context"
 	"math"
 	"reflect"
 	"testing"
@@ -14,6 +15,9 @@ import (
 	"github.com/RichardKnop/machinery/v2/tasks"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	mongodriver "go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 var (
@@ -224,7 +228,7 @@ func TestResultTypes(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, value := range []interface{}{
-		true, "text", "null", `{"b": 1, "a": [12345678901234567890]}`, `{"a": 1} text`,
+		true, "text", "null", `{"b": 1, "a": [12345678901234567890]}`, `{"a": 1} text`, "{}", `[1]`,
 		int(-1), int8(-8), int16(-16), int32(-32), int64(math.MinInt64),
 		uint(1), uint8(8), uint16(16), uint32(math.MaxUint32), uint64(math.MaxInt64),
 		float32(0.5), float64(0.25),
@@ -253,4 +257,48 @@ func TestResultTypes(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Strings containing a JSON object are stored as documents, so their fields can be used in queries
+func TestJSONResults(t *testing.T) {
+	client, err := mongodriver.Connect(options.Client().ApplyURI(testenv.MongoDB(t)))
+	require.NoError(t, err)
+	defer client.Disconnect(context.Background())
+	collection := client.Database("json_results").Collection("tasks")
+	backend, err := mongo.New(&config.Config{
+		ResultsExpireIn: 30,
+		MongoDB:         &config.MongoDBConfig{Client: client, Database: "json_results"},
+	})
+	require.NoError(t, err)
+
+	get := func(t *testing.T, uuid string) string {
+		values, err := result.NewAsyncResult(&tasks.Signature{UUID: uuid}, backend).Get(time.Millisecond)
+		require.NoError(t, err)
+		require.Len(t, values, 1)
+		return values[0].String()
+	}
+
+	const value = `{"name": "x", "nested": {"list": [1, {"b": true, "a": null}]}, "id": 12345678901234567890}`
+	require.NoError(t, backend.SetStateSuccess(&tasks.Signature{UUID: "json"}, []*tasks.TaskResult{{Type: "string", Value: value}}))
+
+	count, err := collection.CountDocuments(context.Background(), bson.M{
+		"_id": "json", "results.type": "json", "results.value.name": "x", "results.value.nested.list.b": true,
+	})
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, count, "The fields cannot be used in queries")
+	assert.Equal(t, value, get(t, "json"))
+
+	// Results stored by older versions do not contain the original string
+	_, err = collection.UpdateOne(context.Background(), bson.M{"_id": "json"}, bson.M{
+		"$unset": bson.M{"results.0.raw": ""},
+		"$set":   bson.M{"results.0.value.id": 5.0},
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"name": "x", "nested": {"list": [1, {"b": true, "a": null}]}, "id": 5}`, get(t, "json"))
+
+	_, err = collection.UpdateOne(context.Background(), bson.M{"_id": "json"}, bson.M{
+		"$set": bson.M{"results.0.value": nil},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "null", get(t, "json"))
 }
