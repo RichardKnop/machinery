@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 
 	"github.com/RichardKnop/machinery/v2/config"
+	"github.com/RichardKnop/machinery/v2/internal/utils"
 )
 
 var (
@@ -28,17 +28,11 @@ func New(cnf *config.Config, addrs []string, db, retries int) Lock {
 	}
 	lock := Lock{retries: retries}
 
-	var password string
-
-	parts := strings.Split(addrs[0], "@")
-	if len(parts) >= 2 {
-		password = strings.Join(parts[:len(parts)-1], "@")
-		addrs[0] = parts[len(parts)-1] // addr is the last one without @
-	}
-
+	hosts, username, password := utils.SplitRedisAddrs(addrs)
 	ropt := &redis.UniversalOptions{
-		Addrs:    addrs,
+		Addrs:    hosts,
 		DB:       db,
+		Username: username,
 		Password: password,
 	}
 	if cnf.Redis != nil {
