@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/mongo"
-	"go.mongodb.org/mongo-driver/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
 	"github.com/RichardKnop/machinery/v2/backends/iface"
 	"github.com/RichardKnop/machinery/v2/common"
@@ -110,7 +110,7 @@ func (b *Backend) TriggerChord(groupUUID string) (bool, error) {
 	}
 
 	// Only one of several concurrent updates matches the query
-	result, err := collection.UpdateOne(context.Background(), query, change, options.Update())
+	result, err := collection.UpdateOne(context.Background(), query, change, options.UpdateOne())
 	if err != nil {
 		return false, err
 	}
@@ -279,7 +279,7 @@ func (b *Backend) updateState(signature *tasks.Signature, update bson.M) error {
 		return err
 	}
 
-	_, err = collection.UpdateOne(context.Background(), bson.M{"_id": signature.UUID}, update, options.Update().SetUpsert(true))
+	_, err = collection.UpdateOne(context.Background(), bson.M{"_id": signature.UUID}, update, options.UpdateOne().SetUpsert(true))
 	return err
 }
 
@@ -338,19 +338,7 @@ func (b *Backend) dial() (*mongo.Client, error) {
 		uri = fmt.Sprintf("mongodb://%s", uri)
 	}
 
-	client, err := mongo.NewClient(options.Client().ApplyURI(uri))
-	if err != nil {
-		return nil, err
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	if err := client.Connect(ctx); err != nil {
-		return nil, err
-	}
-
-	return client, nil
+	return mongo.Connect(options.Client().ApplyURI(uri))
 }
 
 // createMongoIndexes ensures all indexes are in place
@@ -362,7 +350,7 @@ func (b *Backend) createMongoIndexes(database string) error {
 		context.Background(), []mongo.IndexModel{
 			{
 				Keys:    bson.M{"delete_at": 1},
-				Options: options.Index().SetBackground(true).SetExpireAfterSeconds(0),
+				Options: options.Index().SetExpireAfterSeconds(0),
 			},
 		},
 	)
