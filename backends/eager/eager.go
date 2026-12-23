@@ -45,9 +45,9 @@ func (e ErrTasknotFound) Error() string {
 // Backend represents an "eager" in-memory result backend
 type Backend struct {
 	common.Backend
-	groups     map[string][]string
-	tasks      map[string][]byte
-	stateMutex sync.Mutex
+	mutex  sync.RWMutex // protects groups and tasks
+	groups map[string][]string
+	tasks  map[string][]byte
 }
 
 // New creates EagerBackend instance
@@ -65,13 +65,15 @@ func (b *Backend) InitGroup(groupUUID string, taskUUIDs []string) error {
 	// copy every task
 	tasks = append(tasks, taskUUIDs...)
 
+	b.mutex.Lock()
+	defer b.mutex.Unlock()
 	b.groups[groupUUID] = tasks
 	return nil
 }
 
 // GroupCompleted returns true if all tasks in a group finished
 func (b *Backend) GroupCompleted(groupUUID string, groupTaskCount int) (bool, error) {
-	tasks, ok := b.groups[groupUUID]
+	tasks, ok := b.getGroup(groupUUID)
 	if !ok {
 		return false, NewErrGroupNotFound(groupUUID)
 	}
@@ -93,7 +95,7 @@ func (b *Backend) GroupCompleted(groupUUID string, groupTaskCount int) (bool, er
 
 // GroupTaskStates returns states of all tasks in the group
 func (b *Backend) GroupTaskStates(groupUUID string, groupTaskCount int) ([]*tasks.TaskState, error) {
-	taskUUIDs, ok := b.groups[groupUUID]
+	taskUUIDs, ok := b.getGroup(groupUUID)
 	if !ok {
 		return nil, NewErrGroupNotFound(groupUUID)
 	}
@@ -157,7 +159,9 @@ func (b *Backend) SetStateFailure(signature *tasks.Signature, err string) error 
 
 // GetState returns the latest task state
 func (b *Backend) GetState(taskUUID string) (*tasks.TaskState, error) {
+	b.mutex.RLock()
 	tasktStateBytes, ok := b.tasks[taskUUID]
+	b.mutex.RUnlock()
 	if !ok {
 		return nil, NewErrTasknotFound(taskUUID)
 	}
@@ -166,7 +170,7 @@ func (b *Backend) GetState(taskUUID string) (*tasks.TaskState, error) {
 	decoder := json.NewDecoder(bytes.NewReader(tasktStateBytes))
 	decoder.UseNumber()
 	if err := decoder.Decode(state); err != nil {
-		return nil, fmt.Errorf("Failed to unmarshal task state %v", b)
+		return nil, fmt.Errorf("Failed to unmarshal task state %s: %w", tasktStateBytes, err)
 	}
 
 	return state, nil
@@ -174,6 +178,9 @@ func (b *Backend) GetState(taskUUID string) (*tasks.TaskState, error) {
 
 // PurgeState deletes stored task state
 func (b *Backend) PurgeState(taskUUID string) error {
+	b.mutex.Lock()
+	defer b.mutex.Unlock()
+
 	_, ok := b.tasks[taskUUID]
 	if !ok {
 		return NewErrTasknotFound(taskUUID)
@@ -185,6 +192,9 @@ func (b *Backend) PurgeState(taskUUID string) error {
 
 // PurgeGroupMeta deletes stored group meta data
 func (b *Backend) PurgeGroupMeta(groupUUID string) error {
+	b.mutex.Lock()
+	defer b.mutex.Unlock()
+
 	_, ok := b.groups[groupUUID]
 	if !ok {
 		return NewErrGroupNotFound(groupUUID)
@@ -194,15 +204,23 @@ func (b *Backend) PurgeGroupMeta(groupUUID string) error {
 	return nil
 }
 
+// getGroup returns UUIDs of the tasks in a group, which are never changed
+func (b *Backend) getGroup(groupUUID string) ([]string, bool) {
+	b.mutex.RLock()
+	defer b.mutex.RUnlock()
+	taskUUIDs, ok := b.groups[groupUUID]
+	return taskUUIDs, ok
+}
+
 func (b *Backend) updateState(s *tasks.TaskState) error {
 	// simulate the behavior of json marshal/unmarshal
-	b.stateMutex.Lock()
-	defer b.stateMutex.Unlock()
 	msg, err := json.Marshal(s)
 	if err != nil {
 		return fmt.Errorf("Marshal task state error: %v", err)
 	}
 
+	b.mutex.Lock()
+	defer b.mutex.Unlock()
 	b.tasks[s.TaskUUID] = msg
 	return nil
 }
