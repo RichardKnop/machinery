@@ -40,25 +40,7 @@ type Server interface {
 	SendChord(chord *tasks.Chord, sendConcurrency int) (*result.ChordAsyncResult, error)
 }
 
-// declareAMQPQueue makes sure the default queue exists before a test publishes to it.
-//
-// With a direct exchange, publishing only declares a queue named after the routing
-// key. Tasks sent before a worker has bound the default queue never reach it.
-func declareAMQPQueue(server Server, t *testing.T) {
-	t.Helper()
-
-	// Declares and binds the queue as a side effect
-	if _, err := server.GetBroker().GetPendingTasks(server.GetConfig().DefaultQueue); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func testAll(server Server, t *testing.T) {
-	testAllExceptDelay(server, t)
-	testDelay(server, t, 100*time.Millisecond, 0)
-}
-
-func testAllExceptDelay(server Server, t *testing.T) {
 	testSendTask(server, t)
 	testSendGroup(server, t, 0) // with unlimited concurrency
 	testSendGroup(server, t, 2) // with limited concurrency (2 parallel tasks at the most)
@@ -67,6 +49,7 @@ func testAllExceptDelay(server Server, t *testing.T) {
 	testReturnJustError(server, t)
 	testReturnMultipleValues(server, t)
 	testPanic(server, t)
+	testDelay(server, t)
 }
 
 func testSendTask(server Server, t *testing.T) {
@@ -321,11 +304,10 @@ func testPanic(server Server, t *testing.T) {
 	assert.EqualError(t, err, "oops")
 }
 
-// testDelay checks that a task is not processed before its ETA. Brokers with a
-// coarse delay resolution can process it earlier, by less than the tolerance.
-func testDelay(server Server, t *testing.T, delay, tolerance time.Duration) {
+// testDelay checks that a task is not processed before its ETA
+func testDelay(server Server, t *testing.T) {
 	now := time.Now().UTC()
-	eta := now.Add(delay)
+	eta := now.Add(100 * time.Millisecond)
 	task := newDelayTask(eta)
 	asyncResult, err := server.SendTask(task)
 	if err != nil {
@@ -350,13 +332,12 @@ func testDelay(server Server, t *testing.T, delay, tolerance time.Duration) {
 		)
 	}
 
-	earliest := eta.Add(-tolerance)
-	if tm < earliest.UnixNano() {
+	if tm < eta.UnixNano() {
 		t.Errorf(
 			"result = %v(%v), want >= int64(%d)",
 			results[0].Type().String(),
 			results[0].Interface(),
-			earliest.UnixNano(),
+			eta.UnixNano(),
 		)
 	}
 }

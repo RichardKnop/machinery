@@ -202,7 +202,7 @@ func (b *Backend) GetState(taskUUID string) (*tasks.TaskState, error) {
 		b.GetConfig().AMQP.Exchange,     // exchange name
 		b.GetConfig().AMQP.ExchangeType, // exchange type
 		taskUUID,                        // queue name
-		false,                           // queue durable
+		true,                            // queue durable
 		true,                            // queue delete when unused
 		taskUUID,                        // queue binding key
 		nil,                             // exchange declare args
@@ -284,7 +284,7 @@ func (b *Backend) updateState(taskState *tasks.TaskState) error {
 		b.GetConfig().AMQP.Exchange,     // exchange name
 		b.GetConfig().AMQP.ExchangeType, // exchange type
 		taskState.TaskUUID,              // queue name
-		false,                           // queue durable
+		true,                            // queue durable
 		true,                            // queue delete when unused
 		taskState.TaskUUID,              // queue binding key
 		nil,                             // exchange declare args
@@ -356,7 +356,7 @@ func (b *Backend) markTaskCompleted(signature *tasks.Signature, taskState *tasks
 		b.GetConfig().AMQP.Exchange,     // exchange name
 		b.GetConfig().AMQP.ExchangeType, // exchange type
 		signature.GroupUUID,             // queue name
-		false,                           // queue durable
+		true,                            // queue durable
 		true,                            // queue delete when unused
 		signature.GroupUUID,             // queue binding key
 		nil,                             // exchange declare args

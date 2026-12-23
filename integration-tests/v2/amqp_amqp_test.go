@@ -35,8 +35,6 @@ func TestAmqpAmqp(t *testing.T) {
 	server := machinery.NewServer(cnf, broker, backend, lock)
 
 	registerTestTasks(server)
-	declareAMQPQueue(server, t)
-
 	worker := server.NewWorker("test_worker", 0)
 	defer worker.Quit()
 	go worker.Launch()

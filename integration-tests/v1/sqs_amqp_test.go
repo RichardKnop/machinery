@@ -10,7 +10,7 @@ import (
 
 func TestSQSAmqp(t *testing.T) {
 	sqsURL, sqsConfig := setupSQS(t, "test_queue")
-	amqpURL := testenv.RabbitMQ(t)
+	amqpURL := testenv.LegacyRabbitMQ(t)
 
 	// SQS broker, AMQP result backend
 	server := testSetup(&config.Config{

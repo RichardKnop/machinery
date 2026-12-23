@@ -10,7 +10,7 @@ import (
 )
 
 func TestAmqpMemcache(t *testing.T) {
-	amqpURL := testenv.RabbitMQ(t)
+	amqpURL := testenv.LegacyRabbitMQ(t)
 	memcacheURL := testenv.Memcached(t)
 	redisURL := testenv.Redis(t)
 

@@ -34,8 +34,8 @@ func TestSQSMongodb(t *testing.T) {
 	}
 	lock := eagerlock.New()
 	server := testSetup(cnf, broker, backend, lock)
-	worker := server.NewWorker("test_worker", 10) // the SQS broker does not support unlimited concurrency (0)
+	worker := server.NewWorker("test_worker", 10)
 	defer worker.Quit()
 	go worker.Launch()
-	testAllSQS(server, t)
+	testAll(server, t)
 }

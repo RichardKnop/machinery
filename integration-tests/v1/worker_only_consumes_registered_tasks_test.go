@@ -14,7 +14,7 @@ import (
 )
 
 func TestWorkerOnlyConsumesRegisteredTaskAMQP(t *testing.T) {
-	amqpURL := testenv.RabbitMQ(t)
+	amqpURL := testenv.LegacyRabbitMQ(t)
 
 	cnf := config.Config{
 		Broker:        amqpURL,
