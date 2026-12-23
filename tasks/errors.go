@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// ErrRetryTaskLater ...
+// ErrRetryTaskLater makes a worker retry the task returning it. Other errors can implement Retriable.
 type ErrRetryTaskLater struct {
 	msg     string
 	retryIn time.Duration
@@ -26,7 +26,8 @@ func NewErrRetryTaskLater(msg string, retryIn time.Duration) ErrRetryTaskLater {
 	return ErrRetryTaskLater{msg: msg, retryIn: retryIn}
 }
 
-// Retriable is interface that retriable errors should implement
+// Retriable can be implemented by errors. A task returning such an error, which can be wrapped, is
+// retried after the duration returned by RetryIn.
 type Retriable interface {
 	RetryIn() time.Duration
 }
