@@ -160,3 +160,149 @@ func TestInvalidMessages(t *testing.T) {
 		})
 	}
 }
+
+func TestConcurrencyLimit(t *testing.T) {
+	t.Parallel()
+
+	const taskCount, concurrency = 8, 2
+
+	server := newServer(t)
+	started, finish := make(chan struct{}, taskCount), make(chan struct{})
+	require.NoError(t, server.RegisterTask("task", func() error {
+		started <- struct{}{}
+		<-finish
+		return nil
+	}))
+	for range taskCount {
+		_, err := server.SendTask(&tasks.Signature{Name: "task"})
+		require.NoError(t, err)
+	}
+
+	worker := server.NewWorker("worker", concurrency)
+	stopped := make(chan error, 1)
+	worker.LaunchAsync(stopped)
+	for range concurrency {
+		receiveStart(t, started)
+	}
+	time.Sleep(200 * time.Millisecond) // for tasks started too early
+	assert.Empty(t, started)
+
+	close(finish)
+	for range taskCount - concurrency {
+		receiveStart(t, started)
+	}
+	worker.Quit()
+	assert.NoError(t, <-stopped)
+}
+
+func receiveStart(t *testing.T, started <-chan struct{}) {
+	t.Helper()
+
+	select {
+	case <-started:
+	case <-time.After(20 * time.Second):
+		t.Fatal("The task was not started")
+	}
+}
+
+func TestDelayedTasks(t *testing.T) {
+	t.Parallel()
+
+	for name, maxExtension := range map[string]time.Duration{
+		"held once":       0,
+		"returned before": time.Second, // held for half of it
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			const delay = 1300 * time.Millisecond
+
+			server, fake := newServerWithFake(t)
+			server.GetBroker().(*gcppubsub.Broker).MaxExtension = maxExtension
+			delayed, other := make(chan time.Time, 10), make(chan struct{}, 10)
+			require.NoError(t, server.RegisterTasks(map[string]interface{}{
+				"delayed": func() error { delayed <- time.Now(); return nil },
+				"other":   func() error { other <- struct{}{}; return nil },
+			}))
+			worker := server.NewWorker("worker", 1)
+			stopped := make(chan error, 1)
+			worker.LaunchAsync(stopped)
+
+			start := time.Now()
+			eta := start.UTC().Add(delay)
+			_, err := server.SendTask(&tasks.Signature{Name: "delayed", ETA: &eta})
+			require.NoError(t, err)
+			assert.Less(t, time.Since(start), delay/2, "Sending waited for the ETA")
+
+			// It does not use the only slot while waiting
+			_, err = server.SendTask(&tasks.Signature{Name: "other"})
+			require.NoError(t, err)
+			receiveStart(t, other)
+			assert.Empty(t, delayed)
+
+			select {
+			case ran := <-delayed:
+				assert.False(t, ran.Before(eta), "The task was run before its ETA")
+			case <-time.After(20 * time.Second):
+				t.Fatal("The delayed task was not run")
+			}
+			time.Sleep(200 * time.Millisecond) // for tasks run again
+			worker.Quit()
+			assert.NoError(t, <-stopped)
+			assert.Empty(t, delayed)
+			for _, message := range fake.Messages() {
+				assert.Equal(t, 1, message.Acks)
+			}
+		})
+	}
+}
+
+func TestQuitReturnsWaitingMessages(t *testing.T) {
+	t.Parallel()
+
+	server, fake := newServerWithFake(t)
+	started, finish := make(chan struct{}, 10), make(chan struct{})
+	require.NoError(t, server.RegisterTask("task", func() error {
+		started <- struct{}{}
+		<-finish
+		return nil
+	}))
+	eta := time.Now().UTC().Add(time.Hour)
+	for _, signature := range []*tasks.Signature{{Name: "task"}, {Name: "task"}, {Name: "task", ETA: &eta}} {
+		_, err := server.SendTask(signature)
+		require.NoError(t, err)
+	}
+
+	worker := server.NewWorker("worker", 1)
+	stopped := make(chan error, 1)
+	worker.LaunchAsync(stopped)
+	receiveStart(t, started)
+	assert.Eventually(t, func() bool {
+		return !slices.ContainsFunc(fake.Messages(), func(m *pstest.Message) bool { return m.Deliveries == 0 })
+	}, 10*time.Second, 10*time.Millisecond, "All messages are received")
+
+	quit := make(chan struct{})
+	go func() {
+		worker.Quit()
+		close(quit)
+	}()
+	time.Sleep(100 * time.Millisecond)
+	close(finish)
+	select {
+	case <-quit:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Quit waited for messages which were not started")
+	}
+	assert.NoError(t, <-stopped)
+
+	assert.Empty(t, started, "A task was started after quitting")
+	acks, rejected := 0, 0
+	for _, message := range fake.Messages() {
+		acks += message.Acks
+		if slices.ContainsFunc(message.Modacks, func(m pstest.Modack) bool { return m.AckDeadline == 0 }) {
+			rejected++
+		}
+	}
+	assert.Equal(t, 1, acks)
+	assert.Equal(t, 2, rejected, "Waiting messages have to be available to other workers")
+}
