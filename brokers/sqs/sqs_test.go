@@ -163,22 +163,12 @@ func TestPrivateFunc_startConsuming(t *testing.T) {
 	assert.Equal(t, len(retryStopChan), 0)
 }
 
-func TestPrivateFuncDefaultQueueURL(t *testing.T) {
-	t.Parallel()
-
-	broker := sqs.NewTestBroker(cnf)
-
-	qURL := broker.DefaultQueueURLForTest()
-
-	assert.EqualValues(t, *qURL, "https://sqs.foo.amazonaws.com.cn/test_queue")
-}
-
 func TestPrivateFunc_receiveMessage(t *testing.T) {
 	t.Parallel()
 
 	broker := sqs.NewTestBroker(cnf)
 
-	qURL := broker.DefaultQueueURLForTest()
+	qURL := broker.GetCustomQueueURL("test_queue")
 	output, err := broker.ReceiveMessageForTest(qURL)
 	assert.Nil(t, err)
 	assert.Equal(t, receiveMessageOutput, output)
@@ -269,7 +259,7 @@ func Test_CustomQueueName(t *testing.T) {
 
 	wk := server1.NewWorker("test-worker", 0)
 	qURL := broker.GetQueueURLForTest(wk)
-	assert.Equal(t, qURL, broker.DefaultQueueURLForTest(), "")
+	assert.Equal(t, qURL, broker.GetCustomQueueURL("test_queue"), "")
 
 	wk2 := server1.NewCustomQueueWorker("test-worker", 0, "my-custom-queue")
 	qURL2 := broker.GetQueueURLForTest(wk2)
