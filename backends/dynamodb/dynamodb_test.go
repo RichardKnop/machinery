@@ -543,6 +543,19 @@ func TestTriggerChord(t *testing.T) {
 	triggered, err := dynamodb.TestDynamoDBBackend.TriggerChord(groupUUID)
 	assert.Nil(t, err)
 	assert.True(t, triggered)
+
+	client := dynamodb.TestDynamoDBBackend.GetClient().(*dynamodb.TestDynamoDBClient)
+	defer client.ResetOverrides()
+	client.UpdateItemOverride = func(context.Context, *awsdynamodb.UpdateItemInput, ...func(*awsdynamodb.Options)) (*awsdynamodb.UpdateItemOutput, error) {
+		return nil, &types.ConditionalCheckFailedException{}
+	}
+	triggered, err = dynamodb.TestDynamoDBBackend.TriggerChord(groupUUID)
+	assert.NoError(t, err)
+	assert.False(t, triggered, "already triggered")
+
+	triggered, err = dynamodb.TestErrDynamoDBBackend.TriggerChord(groupUUID)
+	assert.Error(t, err)
+	assert.False(t, triggered)
 }
 
 func TestGetState(t *testing.T) {
@@ -586,38 +599,6 @@ func TestPurgeGroupMeta(t *testing.T) {
 	assert.Nil(t, err)
 
 	err = dynamodb.TestErrDynamoDBBackend.PurgeGroupMeta(groupUUID)
-	assert.NotNil(t, err)
-}
-
-func TestPrivateFuncLockGroupMeta(t *testing.T) {
-	groupUUID := "GroupUUID"
-	err := dynamodb.TestDynamoDBBackend.LockGroupMetaForTest(groupUUID)
-	assert.Nil(t, err)
-	err = dynamodb.TestErrDynamoDBBackend.LockGroupMetaForTest(groupUUID)
-	assert.NotNil(t, err)
-}
-
-func TestPrivateFuncUnLockGroupMeta(t *testing.T) {
-	groupUUID := "GroupUUID"
-	err := dynamodb.TestDynamoDBBackend.UnlockGroupMetaForTest(groupUUID)
-	assert.Nil(t, err)
-	err = dynamodb.TestErrDynamoDBBackend.UnlockGroupMetaForTest(groupUUID)
-	assert.NotNil(t, err)
-}
-
-func TestPrivateFuncChordTriggered(t *testing.T) {
-	groupUUID := "GroupUUID"
-	err := dynamodb.TestDynamoDBBackend.ChordTriggeredForTest(groupUUID)
-	assert.Nil(t, err)
-	err = dynamodb.TestErrDynamoDBBackend.ChordTriggeredForTest(groupUUID)
-	assert.NotNil(t, err)
-}
-
-func TestDynamoDBPrivateFuncUpdateGroupMetaLock(t *testing.T) {
-	groupUUID := "GroupUUID"
-	err := dynamodb.TestDynamoDBBackend.UpdateGroupMetaLockForTest(groupUUID, true)
-	assert.Nil(t, err)
-	err = dynamodb.TestErrDynamoDBBackend.UpdateGroupMetaLockForTest(groupUUID, true)
 	assert.NotNil(t, err)
 }
 
