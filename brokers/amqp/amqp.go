@@ -160,6 +160,12 @@ func (b *Broker) GetOrOpenConnection(queueName string, queueBindingKey string, e
 		go func() {
 			select {
 			case connErr := <-conn.errorchan:
+				select {
+				case <-conn.cleanup: // closed by CloseConnections
+					return
+				default:
+				}
+
 				attrs := []any{"queue", queueName}
 				if connErr != nil { // it is nil if the connection was closed without an error
 					attrs = append(attrs, "error", connErr)
@@ -181,19 +187,22 @@ func (b *Broker) GetOrOpenConnection(queueName string, queueBindingKey string, e
 	return conn, nil
 }
 
+// CloseConnections closes the connections used for publishing. They are opened again when needed.
 func (b *Broker) CloseConnections() error {
 	b.connectionsMutex.Lock()
 	defer b.connectionsMutex.Unlock()
 
+	var closeErrs []error
 	for key, conn := range b.connections {
-		if err := b.Close(conn.channel, conn.connection); err != nil {
-			log.Error("Failed to close channel", "error", err)
-			return nil
-		}
+		// Before closing it, as it would be opened again otherwise
 		close(conn.cleanup)
 		delete(b.connections, key)
+
+		if err := b.Close(conn.channel, conn.connection); err != nil {
+			closeErrs = append(closeErrs, fmt.Errorf("queue %s: %w", conn.queueName, err))
+		}
 	}
-	return nil
+	return errors.Join(closeErrs...)
 }
 
 // Publish places a new message on the default queue
