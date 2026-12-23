@@ -399,6 +399,9 @@ func (b *Broker) consumeOne(delivery amqp.Delivery, taskProcessor iface.TaskProc
 			log.Error("Failed to ack a task, it may be delivered again", "task_uuid", signature.UUID, "error", ackErr)
 		}
 	}
+	if errors.Is(err, errs.ErrStopTaskDeletion) {
+		return nil // only used by SQS
+	}
 	return err
 }
 

@@ -433,7 +433,11 @@ func (b *Broker) consumeOne(delivery []byte, taskProcessor iface.TaskProcessor) 
 
 	log.Debug("Received new message", "message", string(delivery))
 
-	return taskProcessor.Process(signature)
+	err := taskProcessor.Process(signature)
+	if errors.Is(err, errs.ErrStopTaskDeletion) {
+		return nil // only used by SQS
+	}
+	return err
 }
 
 // nextTask pops next available task from the default queue
