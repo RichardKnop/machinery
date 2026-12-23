@@ -334,7 +334,7 @@ func (b *Broker) consume(deliveries <-chan amqp.Delivery, concurrency int, taskP
 // consumeOne processes a single message using TaskProcessor
 func (b *Broker) consumeOne(delivery amqp.Delivery, taskProcessor iface.TaskProcessor, ack bool) error {
 	if len(delivery.Body) == 0 {
-		delivery.Nack(true, false)                     // multiple, requeue
+		b.nack(delivery, true, false)                  // multiple, requeue
 		return errors.New("Received an empty message") // RabbitMQ down?
 	}
 
@@ -345,7 +345,7 @@ func (b *Broker) consumeOne(delivery amqp.Delivery, taskProcessor iface.TaskProc
 	decoder := json.NewDecoder(bytes.NewReader(delivery.Body))
 	decoder.UseNumber()
 	if err := decoder.Decode(signature); err != nil {
-		delivery.Nack(multiple, requeue)
+		b.nack(delivery, multiple, requeue)
 		return errs.NewErrCouldNotUnmarshalTaskSignature(delivery.Body, err)
 	}
 
@@ -356,7 +356,7 @@ func (b *Broker) consumeOne(delivery amqp.Delivery, taskProcessor iface.TaskProc
 			requeue = true
 		}
 		log.INFO.Printf("Task not registered with this worker. Requeuing: %t with message: %s", requeue, delivery.Body)
-		delivery.Nack(multiple, requeue)
+		b.nack(delivery, multiple, requeue)
 		return nil
 	}
 
@@ -364,9 +364,18 @@ func (b *Broker) consumeOne(delivery amqp.Delivery, taskProcessor iface.TaskProc
 
 	err := taskProcessor.Process(signature)
 	if ack {
-		delivery.Ack(multiple)
+		if ackErr := delivery.Ack(multiple); ackErr != nil {
+			log.ERROR.Printf("Failed to ack task %s, it may be delivered again: %s", signature.UUID, ackErr)
+		}
 	}
 	return err
+}
+
+// nack rejects a message. If that fails the channel is closed, and RabbitMQ requeues the message
+func (b *Broker) nack(delivery amqp.Delivery, multiple, requeue bool) {
+	if err := delivery.Nack(multiple, requeue); err != nil {
+		log.ERROR.Printf("Failed to nack a message: %s", err)
+	}
 }
 
 // delay a task by delayDuration miliseconds, the way it works is a new queue
@@ -496,7 +505,7 @@ func (s *sigDumper) CustomQueue() string {
 	return s.customQueue
 }
 
-func (_ *sigDumper) PreConsumeHandler() bool {
+func (*sigDumper) PreConsumeHandler() bool {
 	return true
 }
 
@@ -518,13 +527,24 @@ func (b *Broker) GetPendingTasks(queue string) ([]*tasks.Signature, error) {
 	}
 
 	channel := conn.channel
-	queueInfo, err := channel.QueueInspect(queue)
+	queueInfo, err := channel.QueueDeclarePassive(
+		queue,
+		true,  // durable
+		false, // delete when unused
+		false, // exclusive
+		false, // no-wait
+		nil,   // arguments
+	)
 	if err != nil {
 		return nil, fmt.Errorf("Failed to get info for queue %s: %w", queue, err)
 	}
 
-	var tag uint64
-	defer channel.Nack(tag, true, true) // multiple, requeue
+	// Return all messages received below to the queue
+	defer func() {
+		if err := channel.Nack(0, true, true); err != nil { // all messages, multiple, requeue
+			log.ERROR.Printf("Failed to requeue pending tasks of queue %s: %s", queue, err)
+		}
+	}()
 
 	dumper := &sigDumper{customQueue: queue}
 	for i := 0; i < queueInfo.Messages; i++ {
@@ -532,8 +552,9 @@ func (b *Broker) GetPendingTasks(queue string) ([]*tasks.Signature, error) {
 		if err != nil {
 			return nil, fmt.Errorf("Failed to get from queue: %w", err)
 		}
-		tag = d.DeliveryTag
-		b.consumeOne(d, dumper, false)
+		if err := b.consumeOne(d, dumper, false); err != nil {
+			log.WARNING.Printf("Failed to read a pending task of queue %s: %s", queue, err)
+		}
 	}
 
 	return dumper.Signatures, nil

@@ -138,7 +138,11 @@ func (b *Backend) TriggerChord(groupUUID string) (bool, error) {
 	if err = b.lockGroupMeta(groupUUID); err != nil {
 		return false, err
 	}
-	defer b.unlockGroupMeta(groupUUID)
+	defer func() {
+		if err := b.unlockGroupMeta(groupUUID); err != nil {
+			log.ERROR.Printf("Failed to unlock group %s: %s", groupUUID, err)
+		}
+	}()
 
 	// update group meta data
 	err = b.chordTriggered(groupUUID)
@@ -448,7 +452,7 @@ func (b *Backend) setTaskState(taskState *tasks.TaskState) error {
 		}
 		exp += ", #T = :t"
 	}
-	if taskState.Results != nil && len(taskState.Results) != 0 {
+	if len(taskState.Results) != 0 {
 		expAttributeNames["#R"] = "Results"
 		var results []types.AttributeValue
 		for _, r := range taskState.Results {

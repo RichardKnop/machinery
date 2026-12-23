@@ -1,20 +1,15 @@
-.PHONY: fmt lint golint test test-with-coverage integration-test
+.PHONY: fmt lint test test-with-coverage integration-test
 # TODO: When Go 1.9 is released vendor folder should be ignored automatically
 PACKAGES=`go list ./... | grep -v vendor | grep -v mocks`
 
+# Requires golangci-lint, see https://golangci-lint.run/docs/welcome/install/
 fmt:
-	for pkg in ${PACKAGES}; do \
-		go fmt $$pkg; \
-	done;
+	golangci-lint fmt ./...
+	cd integration-tests && golangci-lint fmt ./...
 
 lint:
-	gometalinter --tests --disable-all --deadline=120s -E vet -E gofmt -E misspell -E ineffassign -E goimports -E deadcode ./...
-
-golint:
-	for pkg in ${PACKAGES}; do \
-		golint -set_exit_status $$pkg || GOLINT_FAILED=1; \
-	done; \
-	[ -z "$$GOLINT_FAILED" ]
+	golangci-lint run ./...
+	cd integration-tests && golangci-lint run ./...
 
 test:
 	TEST_FAILED= ; \

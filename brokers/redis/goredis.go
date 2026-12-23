@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/go-redsync/redsync/v4"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/RichardKnop/machinery/v2/brokers/errs"
@@ -25,14 +24,10 @@ import (
 // BrokerGR represents a Redis broker
 type BrokerGR struct {
 	common.Broker
-	rclient      redis.UniversalClient
-	consumingWG  sync.WaitGroup // wait group to make sure whole consumption completes
-	processingWG sync.WaitGroup // use wait group to make sure task processing completes
-	delayedWG    sync.WaitGroup
-	// If set, path to a socket file overrides hostname
-	socketPath           string
-	redsync              *redsync.Redsync
-	redisOnce            sync.Once
+	rclient              redis.UniversalClient
+	consumingWG          sync.WaitGroup // wait group to make sure whole consumption completes
+	processingWG         sync.WaitGroup // use wait group to make sure task processing completes
+	delayedWG            sync.WaitGroup
 	redisDelayedTasksKey string
 }
 
@@ -195,7 +190,9 @@ func (b *BrokerGR) StopConsuming() {
 	// Waiting for consumption to finish
 	b.consumingWG.Wait()
 
-	b.rclient.Close()
+	if err := b.rclient.Close(); err != nil {
+		log.WARNING.Printf("Failed to close the Redis client: %s", err)
+	}
 }
 
 // Publish places a new message on the default queue
@@ -331,7 +328,9 @@ func (b *BrokerGR) consumeOne(delivery []byte, taskProcessor iface.TaskProcessor
 		}
 		log.INFO.Printf("Task not registered with this worker. Requeuing message: %s", delivery)
 
-		b.rclient.RPush(context.Background(), getQueueGR(b.GetConfig(), taskProcessor), delivery)
+		if err := b.rclient.RPush(context.Background(), getQueueGR(b.GetConfig(), taskProcessor), delivery).Err(); err != nil {
+			log.ERROR.Printf("Failed to requeue a message, it is lost: %s. Error: %s", delivery, err)
+		}
 		return nil
 	}
 

@@ -237,7 +237,7 @@ func (b *Broker) consume(deliveries <-chan *sqs.ReceiveMessageOutput, concurrenc
 		if err != nil {
 			return err
 		}
-		if whetherContinue == false {
+		if !whetherContinue {
 			return nil
 		}
 	}

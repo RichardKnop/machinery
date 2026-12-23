@@ -21,7 +21,7 @@ func deepCopy(dst, src reflect.Value) {
 		newValue := reflect.New(value.Type()).Elem()
 		deepCopy(newValue, value)
 		dst.Set(newValue)
-	case reflect.Ptr:
+	case reflect.Pointer:
 		value := src.Elem()
 		if !value.IsValid() {
 			return
@@ -62,7 +62,7 @@ func DeepCopy(dst, src interface{}) error {
 	if typeDst != typeSrc {
 		return ErrNoMatchType
 	}
-	if typeSrc.Kind() != reflect.Ptr {
+	if typeSrc.Kind() != reflect.Pointer {
 		return ErrNoPointer
 	}
 

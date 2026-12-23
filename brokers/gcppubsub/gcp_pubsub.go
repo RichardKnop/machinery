@@ -188,7 +188,7 @@ func (b *Broker) consumeOne(delivery *pubsub.Message, taskProcessor iface.TaskPr
 	err := taskProcessor.Process(sig)
 	if err != nil {
 		delivery.Nack()
-		log.ERROR.Printf("Failed process of task", err)
+		log.ERROR.Printf("Failed process of task: %v", err)
 	}
 
 	// Call Ack() after successfully consuming and processing the message

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/go-redsync/redsync/v4"
@@ -22,14 +21,8 @@ import (
 // BackendGR represents a Redis result backend
 type BackendGR struct {
 	common.Backend
-	rclient  redis.UniversalClient
-	host     string
-	password string
-	db       int
-	// If set, path to a socket file overrides hostname
-	socketPath string
-	redsync    *redsync.Redsync
-	redisOnce  sync.Once
+	rclient redis.UniversalClient
+	redsync *redsync.Redsync
 }
 
 // NewGR creates Backend instance
@@ -142,7 +135,11 @@ func (b *BackendGR) TriggerChord(groupUUID string) (bool, error) {
 	if err := m.Lock(); err != nil {
 		return false, err
 	}
-	defer m.Unlock()
+	defer func() {
+		if _, err := m.Unlock(); err != nil {
+			log.WARNING.Printf("Failed to unlock %s: %s", m.Name(), err)
+		}
+	}()
 
 	groupMeta, err := b.getGroupMeta(groupUUID)
 	if err != nil {

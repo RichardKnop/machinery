@@ -102,7 +102,14 @@ func (ac *AMQPConnector) DeleteQueue(channel *amqp.Channel, queueName string) er
 
 // InspectQueue provides information about a specific queue
 func (*AMQPConnector) InspectQueue(channel *amqp.Channel, queueName string) (*amqp.Queue, error) {
-	queueState, err := channel.QueueInspect(queueName)
+	queueState, err := channel.QueueDeclarePassive(
+		queueName,
+		true,  // durable
+		false, // delete when unused
+		false, // exclusive
+		false, // no-wait
+		nil,   // arguments
+	)
 	if err != nil {
 		return nil, fmt.Errorf("Queue inspect error: %w", err)
 	}

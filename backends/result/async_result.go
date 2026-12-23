@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/RichardKnop/machinery/v2/backends/iface"
+	"github.com/RichardKnop/machinery/v2/log"
 	"github.com/RichardKnop/machinery/v2/tasks"
 )
 
@@ -80,7 +81,9 @@ func (asyncResult *AsyncResult) Touch() ([]reflect.Value, error) {
 
 	// Purge state if we are using AMQP backend
 	if asyncResult.backend.IsAMQP() && asyncResult.taskState.IsCompleted() {
-		asyncResult.backend.PurgeState(asyncResult.taskState.TaskUUID)
+		if err := asyncResult.backend.PurgeState(asyncResult.taskState.TaskUUID); err != nil {
+			log.WARNING.Printf("Failed to purge state of task %s: %s", asyncResult.taskState.TaskUUID, err)
+		}
 	}
 
 	if asyncResult.taskState.IsFailure() {

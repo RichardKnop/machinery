@@ -141,11 +141,13 @@ func (b *Backend) GroupTaskStates(groupUUID string, groupTaskCount int) ([]*task
 		decoder := json.NewDecoder(bytes.NewReader([]byte(d.Body)))
 		decoder.UseNumber()
 		if err := decoder.Decode(state); err != nil {
-			d.Nack(false, false) // multiple, requeue
+			_ = d.Nack(false, false) // multiple, requeue
 			return nil, err
 		}
 
-		d.Ack(false) // multiple
+		if err := d.Ack(false); err != nil { // multiple
+			log.WARNING.Printf("Failed to ack a task state of group %s: %s", groupUUID, err)
+		}
 
 		states[i] = state
 	}
@@ -283,7 +285,9 @@ func (b *Backend) GetState(taskUUID string) (*tasks.TaskState, error) {
 		return nil, errors.New("No state ready")
 	}
 
-	d.Ack(false)
+	if err := d.Ack(false); err != nil {
+		log.WARNING.Printf("Failed to ack state of task %s: %s", taskUUID, err)
+	}
 
 	state := new(tasks.TaskState)
 	decoder := json.NewDecoder(bytes.NewReader([]byte(d.Body)))
@@ -316,7 +320,9 @@ func (b *Backend) PurgeGroupMeta(groupUUID string) error {
 	}
 	defer b.Close(channel, conn)
 
-	b.DeleteQueue(channel, amqmChordTriggeredQueue(groupUUID))
+	if err := b.DeleteQueue(channel, amqmChordTriggeredQueue(groupUUID)); err != nil {
+		return err
+	}
 
 	return b.DeleteQueue(channel, groupUUID)
 }

@@ -1,0 +1,43 @@
+version: "2"
+
+linters:
+  # In addition to the default ones: errcheck, govet, ineffassign, staticcheck and unused
+  enable:
+    - misspell
+  settings:
+    errcheck:
+      exclude-functions:
+        - (io.Closer).Close
+        - (github.com/gomodule/redigo/redis.Conn).Close
+        - (*os.File).Close
+        - (net.Conn).Close
+        - (net.Listener).Close
+        - (*go.mongodb.org/mongo-driver/mongo.Cursor).Close
+        - (*github.com/RichardKnop/machinery/v2/common.AMQPConnector).Close
+    staticcheck:
+      checks:
+        - all
+        - -ST1000 # package comments
+        - -ST1003 # naming, would change exported names
+        - -ST1005 # capitalized errors, applications may depend on their text
+        - -ST1016 # receiver names
+        - -ST1020 # comments of exported functions, types and variables
+        - -ST1021
+        - -ST1022
+        - -QF1008 # embedded fields in selectors
+  exclusions:
+    rules:
+      # Migrating to v2 of these modules needs larger changes
+      - linters: [staticcheck]
+        text: 'SA1019: .*(cloud.google.com/go/pubsub|go.mongodb.org/mongo-driver)'
+      - linters: [errcheck]
+        path: (_test\.go|testenv/)
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

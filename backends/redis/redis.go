@@ -120,7 +120,11 @@ func (b *Backend) TriggerChord(groupUUID string) (bool, error) {
 	if err := m.Lock(); err != nil {
 		return false, err
 	}
-	defer m.Unlock()
+	defer func() {
+		if _, err := m.Unlock(); err != nil {
+			log.WARNING.Printf("Failed to unlock %s: %s", m.Name(), err)
+		}
+	}()
 
 	groupMeta, err := b.getGroupMeta(conn, groupUUID)
 	if err != nil {

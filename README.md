@@ -1191,3 +1191,12 @@ Integration tests live in a separate Go module in the `integration-tests` direct
 cd integration-tests
 go test ./v2 -run TestAmqpAmqp -v
 ```
+
+#### Linting
+
+Code is checked using [golangci-lint](https://golangci-lint.run/), which also formats it:
+
+```sh
+make lint
+make fmt
+```

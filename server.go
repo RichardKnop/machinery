@@ -225,7 +225,9 @@ func (server *Server) SendGroupWithContext(ctx context.Context, group *tasks.Gro
 	errorsChan := make(chan error, len(group.Tasks)*2)
 
 	// Init group
-	server.backend.InitGroup(group.GroupUUID, group.GetUUIDs())
+	if err := server.backend.InitGroup(group.GroupUUID, group.GetUUIDs()); err != nil {
+		return nil, fmt.Errorf("Init group error: %w", err)
+	}
 
 	// Init the tasks Pending state first
 	for _, signature := range group.Tasks {
