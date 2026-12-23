@@ -118,7 +118,7 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 	// we send it to the deliveries channel
 	go func() {
 
-		log.INFO.Print("[*] Waiting for messages. To exit press CTRL+C")
+		log.Info("Waiting for messages. To exit press CTRL+C")
 
 		for {
 			select {
@@ -176,12 +176,12 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 				decoder := json.NewDecoder(bytes.NewReader(task))
 				decoder.UseNumber()
 				if err := decoder.Decode(signature); err != nil {
-					log.ERROR.Print(errs.NewErrCouldNotUnmarshalTaskSignature(task, err))
+					log.Error("Failed to read a delayed task", "error", errs.NewErrCouldNotUnmarshalTaskSignature(task, err))
 					continue
 				}
 
 				if err := b.Publish(context.Background(), signature); err != nil {
-					log.ERROR.Print(err)
+					log.Error("Failed to publish a delayed task", "task_uuid", signature.UUID, "error", err)
 				}
 			}
 		}
@@ -214,7 +214,7 @@ func (b *Broker) StopConsuming() {
 
 	if pool := b.pool.Load(); pool != nil {
 		if err := pool.Close(); err != nil {
-			log.WARNING.Printf("Failed to close the Redis pool: %s", err)
+			log.Warn("Failed to close the Redis pool", "error", err)
 		}
 	}
 }
@@ -396,7 +396,7 @@ func (b *Broker) consume(deliveries <-chan []byte, concurrency int, taskProcesso
 					select {
 					case errorsChan <- err:
 					default:
-						log.ERROR.Printf("Error when consuming a task: %s", err)
+						log.Error("Failed to consume a task", "error", err)
 					}
 				}
 
@@ -426,12 +426,12 @@ func (b *Broker) consumeOne(delivery []byte, taskProcessor iface.TaskProcessor) 
 		if signature.IgnoreWhenTaskNotRegistered {
 			return nil
 		}
-		log.INFO.Printf("Task not registered with this worker. Requeuing message: %s", delivery)
+		log.Info("Task not registered with this worker, requeuing", "message", string(delivery))
 		b.requeueMessage(delivery, taskProcessor)
 		return nil
 	}
 
-	log.DEBUG.Printf("Received new message: %s", delivery)
+	log.Debug("Received new message", "message", string(delivery))
 
 	return taskProcessor.Process(signature)
 }
@@ -572,6 +572,6 @@ func (b *Broker) requeueMessage(delivery []byte, taskProcessor iface.TaskProcess
 	conn := b.open()
 	defer conn.Close()
 	if _, err := conn.Do("RPUSH", getQueue(b.GetConfig(), taskProcessor), delivery); err != nil {
-		log.ERROR.Printf("Failed to requeue a message, it is lost: %s. Error: %s", delivery, err)
+		log.Error("Failed to requeue a message, it is lost", "message", string(delivery), "error", err)
 	}
 }

@@ -146,7 +146,7 @@ func (b *Backend) GroupTaskStates(groupUUID string, groupTaskCount int) ([]*task
 		}
 
 		if err := d.Ack(false); err != nil { // multiple
-			log.WARNING.Printf("Failed to ack a task state of group %s: %s", groupUUID, err)
+			log.Warn("Failed to ack a task state", "group_uuid", groupUUID, "error", err)
 		}
 
 		states[i] = state
@@ -286,15 +286,14 @@ func (b *Backend) GetState(taskUUID string) (*tasks.TaskState, error) {
 	}
 
 	if err := d.Ack(false); err != nil {
-		log.WARNING.Printf("Failed to ack state of task %s: %s", taskUUID, err)
+		log.Warn("Failed to ack a task state", "task_uuid", taskUUID, "error", err)
 	}
 
 	state := new(tasks.TaskState)
 	decoder := json.NewDecoder(bytes.NewReader([]byte(d.Body)))
 	decoder.UseNumber()
 	if err := decoder.Decode(state); err != nil {
-		log.ERROR.Printf("Failed to unmarshal task state: %s", string(d.Body))
-		log.ERROR.Print(err)
+		log.Error("Failed to unmarshal a task state", "task_uuid", taskUUID, "message", string(d.Body), "error", err)
 		return nil, err
 	}
 

@@ -91,7 +91,7 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 	go func() {
 		defer close(deliveries)
 
-		log.INFO.Printf("[*] Waiting for messages on queue: %s. To exit press CTRL+C\n", *qURL)
+		log.Info("Waiting for messages. To exit press CTRL+C", "queue", *qURL)
 
 		b.receive(stop, qURL, deliveries, concurrency, pool)
 	}()
@@ -125,7 +125,7 @@ func (b *Broker) receive(stop <-chan struct{}, qURL *string, deliveries chan<- *
 
 		output, err := b.receiveMessage(qURL)
 		if err != nil {
-			log.ERROR.Printf("Queue consume error: %s", err)
+			log.Error("Failed to receive a message", "error", err)
 		}
 		if err != nil || len(output.Messages) == 0 {
 			if concurrency > 0 {
@@ -149,7 +149,7 @@ func (b *Broker) release(delivery *sqs.ReceiveMessageOutput, qURL *string) {
 		VisibilityTimeout: 0,
 	})
 	if err != nil {
-		log.ERROR.Printf("Error when releasing a message: %s", err)
+		log.Error("Failed to release a message", "error", err)
 	}
 }
 
@@ -211,11 +211,11 @@ func (b *Broker) Publish(ctx context.Context, signature *tasks.Signature) error 
 	result, err := b.service.SendMessage(ctx, MsgInput)
 
 	if err != nil {
-		log.ERROR.Printf("Error when sending a message: %v", err)
+		log.Error("Failed to send a message", "error", err)
 		return err
 
 	}
-	log.INFO.Printf("Sending a message successfully, the messageId is %v", *result.MessageId)
+	log.Info("Sent a message", "message_id", *result.MessageId)
 	return nil
 
 }
@@ -243,7 +243,7 @@ func (b *Broker) consume(deliveries <-chan *sqs.ReceiveMessageOutput, concurrenc
 // consumeOne is a method consumes a delivery. If a delivery was consumed successfully, it will be deleted from AWS SQS
 func (b *Broker) consumeOne(delivery *sqs.ReceiveMessageOutput, taskProcessor iface.TaskProcessor) error {
 	if len(delivery.Messages) == 0 {
-		log.ERROR.Printf("received an empty message, the delivery was %v", delivery)
+		log.Error("Received an empty message")
 		return fmt.Errorf("received empty message, the delivery is %v", delivery)
 	}
 
@@ -261,10 +261,10 @@ func (b *Broker) consumeOne(delivery *sqs.ReceiveMessageOutput, taskProcessor if
 	decoder := json.NewDecoder(strings.NewReader(*delivery.Messages[0].Body))
 	decoder.UseNumber()
 	if err := decoder.Decode(sig); err != nil {
-		log.ERROR.Printf("unmarshal error. the delivery is %v", delivery)
+		log.Error("Failed to unmarshal a message", "message_id", aws.ToString(delivery.Messages[0].MessageId), "message", *delivery.Messages[0].Body, "error", err)
 		// if the unmarshal fails, remove the delivery from the queue
 		if delErr := b.deleteOne(delivery, qURL); delErr != nil {
-			log.ERROR.Printf("error when deleting the delivery. delivery is %v, Error=%s", delivery, delErr)
+			log.Error("Failed to delete a message", "message_id", aws.ToString(delivery.Messages[0].MessageId), "error", delErr)
 		}
 		return err
 	}
@@ -277,7 +277,7 @@ func (b *Broker) consumeOne(delivery *sqs.ReceiveMessageOutput, taskProcessor if
 	if !b.IsTaskRegistered(sig.Name) {
 		if sig.IgnoreWhenTaskNotRegistered {
 			if err := b.deleteOne(delivery, qURL); err != nil {
-				log.ERROR.Printf("error when deleting the delivery. delivery is %v, Error=%s", delivery, err)
+				log.Error("Failed to delete a message", "message_id", aws.ToString(delivery.Messages[0].MessageId), "error", err)
 			}
 		}
 		return fmt.Errorf("task %s is not registered", sig.Name)
@@ -293,7 +293,7 @@ func (b *Broker) consumeOne(delivery *sqs.ReceiveMessageOutput, taskProcessor if
 	}
 	// Delete message after successfully consuming and processing the message
 	if err = b.deleteOne(delivery, qURL); err != nil {
-		log.ERROR.Printf("error when deleting the delivery. delivery is %v, Error=%s", delivery, err)
+		log.Error("Failed to delete a message", "message_id", aws.ToString(delivery.Messages[0].MessageId), "error", err)
 	}
 	return err
 }
@@ -365,7 +365,7 @@ func (b *Broker) consumeDeliveries(deliveries <-chan *sqs.ReceiveMessageOutput, 
 				select {
 				case errorsChan <- err:
 				case <-done:
-					log.ERROR.Printf("Error when consuming a task: %s", err)
+					log.Error("Failed to consume a task", "error", err)
 				}
 			}
 
@@ -405,7 +405,7 @@ func (b *Broker) visibilityHeartbeat(delivery *sqs.ReceiveMessageOutput, qURL *s
 					VisibilityTimeout: int32(*b.GetConfig().SQS.VisibilityTimeout),
 				})
 				if err != nil {
-					log.ERROR.Printf("Error when changing delivery visibility: %v", err)
+					log.Error("Failed to change visibility of a message", "error", err)
 				}
 			}
 		}

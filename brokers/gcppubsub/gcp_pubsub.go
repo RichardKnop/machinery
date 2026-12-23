@@ -102,7 +102,7 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 	}
 
 	sub.ReceiveSettings.NumGoroutines = concurrency
-	log.INFO.Print("[*] Waiting for messages. To exit press CTRL+C")
+	log.Info("Waiting for messages. To exit press CTRL+C")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
@@ -118,7 +118,7 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 			break
 		}
 
-		log.ERROR.Printf("Error when receiving messages. Error: %v", err)
+		log.Error("Failed to receive messages", "error", err)
 		continue
 	}
 
@@ -164,11 +164,11 @@ func (b *Broker) Publish(ctx context.Context, signature *tasks.Signature) error 
 
 	id, err := result.Get(ctx)
 	if err != nil {
-		log.ERROR.Printf("Error when sending a message: %v", err)
+		log.Error("Failed to send a message", "error", err)
 		return err
 	}
 
-	log.INFO.Printf("Sending a message successfully, server-generated message ID %v", id)
+	log.Info("Sent a message", "message_id", id)
 	return nil
 }
 
@@ -176,7 +176,7 @@ func (b *Broker) Publish(ctx context.Context, signature *tasks.Signature) error 
 func (b *Broker) consumeOne(delivery *pubsub.Message, taskProcessor iface.TaskProcessor) {
 	if len(delivery.Data) == 0 {
 		delivery.Nack()
-		log.ERROR.Printf("received an empty message, the delivery was %v", delivery)
+		log.Error("Received an empty message", "message_id", delivery.ID)
 		return
 	}
 
@@ -185,7 +185,7 @@ func (b *Broker) consumeOne(delivery *pubsub.Message, taskProcessor iface.TaskPr
 	decoder.UseNumber()
 	if err := decoder.Decode(sig); err != nil {
 		delivery.Nack()
-		log.ERROR.Printf("unmarshal error. the delivery is %v", delivery)
+		log.Error("Failed to unmarshal a message", "message_id", delivery.ID, "message", string(delivery.Data), "error", err)
 		return
 	}
 
@@ -193,14 +193,14 @@ func (b *Broker) consumeOne(delivery *pubsub.Message, taskProcessor iface.TaskPr
 	// and leave the message in the queue
 	if !b.IsTaskRegistered(sig.Name) {
 		delivery.Nack()
-		log.ERROR.Printf("task %s is not registered", sig.Name)
+		log.Error("Task is not registered", "message_id", delivery.ID, "task", sig.Name)
 		return
 	}
 
 	err := taskProcessor.Process(sig)
 	if err != nil {
 		delivery.Nack()
-		log.ERROR.Printf("Failed process of task: %v", err)
+		log.Error("Failed to process a task", "message_id", delivery.ID, "task_uuid", sig.UUID, "error", err)
 		return
 	}
 

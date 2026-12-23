@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/RichardKnop/machinery/v2/backends/dynamodb"
-	"github.com/RichardKnop/machinery/v2/log"
 	"github.com/RichardKnop/machinery/v2/tasks"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsdynamodb "github.com/aws/aws-sdk-go-v2/service/dynamodb"
@@ -46,7 +45,6 @@ func TestInitGroup(t *testing.T) {
 	errBackend := dynamodb.NewTestErrBackend()
 	groupUUID := "testGroupUUID"
 	taskUUIDs := []string{"testTaskUUID1", "testTaskUUID2", "testTaskUUID3"}
-	log.INFO.Println(backend.GetConfig())
 
 	err := backend.InitGroup(groupUUID, taskUUIDs)
 	assert.Nil(t, err)

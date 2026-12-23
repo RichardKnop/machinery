@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"time"
 
@@ -12,7 +13,6 @@ import (
 
 	"github.com/RichardKnop/machinery/v2"
 	"github.com/RichardKnop/machinery/v2/config"
-	"github.com/RichardKnop/machinery/v2/log"
 	"github.com/RichardKnop/machinery/v2/tasks"
 
 	amqpbackend "github.com/RichardKnop/machinery/v2/backends/amqp"
@@ -114,15 +114,15 @@ func worker() error {
 	// Here we inject some custom code for error handling,
 	// start and end of task hooks, useful for metrics for example.
 	errorHandler := func(err error) {
-		log.ERROR.Println("I am an error handler:", err)
+		slog.Error("I am an error handler", "error", err)
 	}
 
 	preTaskHandler := func(signature *tasks.Signature) {
-		log.INFO.Println("I am a start of task handler for:", signature.Name)
+		slog.Info("I am a start of task handler", "task", signature.Name)
 	}
 
 	postTaskHandler := func(signature *tasks.Signature) {
-		log.INFO.Println("I am an end of task handler for:", signature.Name)
+		slog.Info("I am an end of task handler", "task", signature.Name)
 	}
 
 	worker.SetPostTaskHandler(postTaskHandler)
@@ -264,13 +264,13 @@ func send() error {
 	span.SetBaggageItem("batch.id", batchID)
 	span.LogFields(opentracinglog.String("batch.id", batchID))
 
-	log.INFO.Println("Starting batch:", batchID)
+	slog.Info("Starting batch", "batch_id", batchID)
 	/*
 	 * First, let's try sending a single task
 	 */
 	initTasks()
 
-	log.INFO.Println("Single task:")
+	slog.Info("Single task")
 
 	asyncResult, err := server.SendTaskWithContext(ctx, &addTask0)
 	if err != nil {
@@ -281,7 +281,7 @@ func send() error {
 	if err != nil {
 		return fmt.Errorf("Getting task result failed with error: %s", err.Error())
 	}
-	log.INFO.Printf("1 + 1 = %v\n", tasks.HumanReadableResults(results))
+	slog.Info("1 + 1", "result", tasks.HumanReadableResults(results))
 
 	/*
 	 * Try couple of tasks with a slice argument and slice return value
@@ -295,7 +295,7 @@ func send() error {
 	if err != nil {
 		return fmt.Errorf("Getting task result failed with error: %s", err.Error())
 	}
-	log.INFO.Printf("sum([1, 2]) = %v\n", tasks.HumanReadableResults(results))
+	slog.Info("sum([1, 2])", "result", tasks.HumanReadableResults(results))
 
 	asyncResult, err = server.SendTaskWithContext(ctx, &sumFloatsTask)
 	if err != nil {
@@ -306,7 +306,7 @@ func send() error {
 	if err != nil {
 		return fmt.Errorf("Getting task result failed with error: %s", err.Error())
 	}
-	log.INFO.Printf("sum([1.5, 2.7]) = %v\n", tasks.HumanReadableResults(results))
+	slog.Info("sum([1.5, 2.7])", "result", tasks.HumanReadableResults(results))
 
 	asyncResult, err = server.SendTaskWithContext(ctx, &concatTask)
 	if err != nil {
@@ -317,7 +317,7 @@ func send() error {
 	if err != nil {
 		return fmt.Errorf("Getting task result failed with error: %s", err.Error())
 	}
-	log.INFO.Printf("concat([\"foo\", \"bar\"]) = %v\n", tasks.HumanReadableResults(results))
+	slog.Info("concat([\"foo\", \"bar\"])", "result", tasks.HumanReadableResults(results))
 
 	asyncResult, err = server.SendTaskWithContext(ctx, &splitTask)
 	if err != nil {
@@ -328,7 +328,7 @@ func send() error {
 	if err != nil {
 		return fmt.Errorf("Getting task result failed with error: %s", err.Error())
 	}
-	log.INFO.Printf("split([\"foo\"]) = %v\n", tasks.HumanReadableResults(results))
+	slog.Info("split([\"foo\"])", "result", tasks.HumanReadableResults(results))
 
 	/*
 	 * Now let's explore ways of sending multiple tasks
@@ -336,7 +336,7 @@ func send() error {
 
 	// Now let's try a parallel execution
 	initTasks()
-	log.INFO.Println("Group of tasks (parallel execution):")
+	slog.Info("Group of tasks (parallel execution)")
 
 	group, err := tasks.NewGroup(&addTask0, &addTask1, &addTask2)
 	if err != nil {
@@ -353,17 +353,16 @@ func send() error {
 		if err != nil {
 			return fmt.Errorf("Getting task result failed with error: %s", err.Error())
 		}
-		log.INFO.Printf(
-			"%v + %v = %v\n",
-			asyncResult.Signature.Args[0].Value,
-			asyncResult.Signature.Args[1].Value,
-			tasks.HumanReadableResults(results),
+		slog.Info("Group task finished",
+			"a", asyncResult.Signature.Args[0].Value,
+			"b", asyncResult.Signature.Args[1].Value,
+			"sum", tasks.HumanReadableResults(results),
 		)
 	}
 
 	// Now let's try a group with a chord
 	initTasks()
-	log.INFO.Println("Group of tasks with a callback (chord):")
+	slog.Info("Group of tasks with a callback (chord)")
 
 	group, err = tasks.NewGroup(&addTask0, &addTask1, &addTask2)
 	if err != nil {
@@ -384,11 +383,11 @@ func send() error {
 	if err != nil {
 		return fmt.Errorf("Getting chord result failed with error: %s", err.Error())
 	}
-	log.INFO.Printf("(1 + 1) * (2 + 2) * (5 + 6) = %v\n", tasks.HumanReadableResults(results))
+	slog.Info("(1 + 1) * (2 + 2) * (5 + 6)", "result", tasks.HumanReadableResults(results))
 
 	// Now let's try chaining task results
 	initTasks()
-	log.INFO.Println("Chain of tasks:")
+	slog.Info("Chain of tasks")
 
 	chain, err := tasks.NewChain(&addTask0, &addTask1, &addTask2, &multiplyTask0)
 	if err != nil {
@@ -404,7 +403,7 @@ func send() error {
 	if err != nil {
 		return fmt.Errorf("Getting chain result failed with error: %s", err.Error())
 	}
-	log.INFO.Printf("(((1 + 1) + (2 + 2)) + (5 + 6)) * 4 = %v\n", tasks.HumanReadableResults(results))
+	slog.Info("(((1 + 1) + (2 + 2)) + (5 + 6)) * 4", "result", tasks.HumanReadableResults(results))
 
 	// Let's try a task which throws panic to make sure stack trace is not lost
 	initTasks()
@@ -417,7 +416,7 @@ func send() error {
 	if err == nil {
 		return errors.New("Error should not be nil if task panicked")
 	}
-	log.INFO.Printf("Task panicked and returned error = %v\n", err.Error())
+	slog.Info("Task panicked", "error", err)
 
 	// Let's try a long running task
 	initTasks()
@@ -430,7 +429,7 @@ func send() error {
 	if err != nil {
 		return fmt.Errorf("Getting long running task result failed with error: %s", err.Error())
 	}
-	log.INFO.Printf("Long running task returned = %v\n", tasks.HumanReadableResults(results))
+	slog.Info("Long running task returned", "result", tasks.HumanReadableResults(results))
 
 	return nil
 }

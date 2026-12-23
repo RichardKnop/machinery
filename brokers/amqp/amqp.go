@@ -103,7 +103,7 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 		return b.GetRetry(), fmt.Errorf("Queue consume error: %s", err)
 	}
 
-	log.INFO.Print("[*] Waiting for messages. To exit press CTRL+C")
+	log.Info("Waiting for messages. To exit press CTRL+C")
 
 	if err := b.consume(deliveries, concurrency, taskProcessor, amqpCloseChan); err != nil {
 		return b.GetRetry(), err
@@ -159,14 +159,18 @@ func (b *Broker) GetOrOpenConnection(queueName string, queueBindingKey string, e
 		// Reconnect to the channel if it disconnects/errors out
 		go func() {
 			select {
-			case err = <-conn.errorchan:
-				log.INFO.Printf("Error occurred on queue: %s. Reconnecting", queueName)
+			case connErr := <-conn.errorchan:
+				attrs := []any{"queue", queueName}
+				if connErr != nil { // it is nil if the connection was closed without an error
+					attrs = append(attrs, "error", connErr)
+				}
+				log.Info("Connection of a queue closed, reconnecting", attrs...)
 				b.connectionsMutex.Lock()
 				delete(b.connections, key)
 				b.connectionsMutex.Unlock()
 				_, err := b.GetOrOpenConnection(queueName, queueBindingKey, exchangeDeclareArgs, queueDeclareArgs, queueBindingArgs)
 				if err != nil {
-					log.ERROR.Printf("Failed to reopen queue: %s.", queueName)
+					log.Error("Failed to reopen a queue", "queue", queueName, "error", err)
 				}
 			case <-conn.cleanup:
 				return
@@ -183,7 +187,7 @@ func (b *Broker) CloseConnections() error {
 
 	for key, conn := range b.connections {
 		if err := b.Close(conn.channel, conn.connection); err != nil {
-			log.ERROR.Print("Failed to close channel")
+			log.Error("Failed to close channel", "error", err)
 			return nil
 		}
 		close(conn.cleanup)
@@ -332,7 +336,7 @@ func (b *Broker) consume(deliveries <-chan amqp.Delivery, concurrency int, taskP
 					select {
 					case errorsChan <- err:
 					default:
-						log.ERROR.Printf("Error when consuming a task: %s", err)
+						log.Error("Failed to consume a task", "error", err)
 					}
 				}
 
@@ -373,17 +377,17 @@ func (b *Broker) consumeOne(delivery amqp.Delivery, taskProcessor iface.TaskProc
 		if !signature.IgnoreWhenTaskNotRegistered {
 			requeue = true
 		}
-		log.INFO.Printf("Task not registered with this worker. Requeuing: %t with message: %s", requeue, delivery.Body)
+		log.Info("Task not registered with this worker", "requeue", requeue, "message", string(delivery.Body))
 		b.nack(delivery, multiple, requeue)
 		return nil
 	}
 
-	log.DEBUG.Printf("Received new message: %s", delivery.Body)
+	log.Debug("Received new message", "message", string(delivery.Body))
 
 	err := taskProcessor.Process(signature)
 	if ack {
 		if ackErr := delivery.Ack(multiple); ackErr != nil {
-			log.ERROR.Printf("Failed to ack task %s, it may be delivered again: %s", signature.UUID, ackErr)
+			log.Error("Failed to ack a task, it may be delivered again", "task_uuid", signature.UUID, "error", ackErr)
 		}
 	}
 	return err
@@ -392,7 +396,7 @@ func (b *Broker) consumeOne(delivery amqp.Delivery, taskProcessor iface.TaskProc
 // nack rejects a message. If that fails the channel is closed, and RabbitMQ requeues the message
 func (b *Broker) nack(delivery amqp.Delivery, multiple, requeue bool) {
 	if err := delivery.Nack(multiple, requeue); err != nil {
-		log.ERROR.Printf("Failed to nack a message: %s", err)
+		log.Error("Failed to nack a message", "error", err)
 	}
 }
 
@@ -562,7 +566,7 @@ func (b *Broker) GetPendingTasks(queue string) ([]*tasks.Signature, error) {
 	// Return all messages received below to the queue
 	defer func() {
 		if err := channel.Nack(0, true, true); err != nil { // all messages, multiple, requeue
-			log.ERROR.Printf("Failed to requeue pending tasks of queue %s: %s", queue, err)
+			log.Error("Failed to requeue pending tasks", "queue", queue, "error", err)
 		}
 	}()
 
@@ -573,7 +577,7 @@ func (b *Broker) GetPendingTasks(queue string) ([]*tasks.Signature, error) {
 			return nil, fmt.Errorf("Failed to get from queue: %w", err)
 		}
 		if err := b.consumeOne(d, dumper, false); err != nil {
-			log.WARNING.Printf("Failed to read a pending task of queue %s: %s", queue, err)
+			log.Warn("Failed to read a pending task", "queue", queue, "error", err)
 		}
 	}
 

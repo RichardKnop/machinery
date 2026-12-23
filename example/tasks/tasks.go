@@ -2,10 +2,9 @@ package exampletasks
 
 import (
 	"errors"
+	"log/slog"
 	"strings"
 	"time"
-
-	"github.com/RichardKnop/machinery/v2/log"
 )
 
 // Add ...
@@ -65,11 +64,11 @@ func PanicTask() (string, error) {
 
 // LongRunningTask ...
 func LongRunningTask() error {
-	log.INFO.Print("Long running task started")
+	slog.Info("Long running task started")
 	for i := 0; i < 10; i++ {
-		log.INFO.Print(10 - i)
+		slog.Info("Working", "seconds_left", 10-i)
 		time.Sleep(1 * time.Second)
 	}
-	log.INFO.Print("Long running task finished")
+	slog.Info("Long running task finished")
 	return nil
 }

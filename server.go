@@ -351,7 +351,7 @@ func (server *Server) RegisterPeriodicTask(spec, name string, signature *tasks.S
 		//send task
 		_, err = server.SendTask(tasks.CopySignature(signature))
 		if err != nil {
-			log.ERROR.Printf("periodic task failed. task name is: %s. error is %s", name, err.Error())
+			log.Error("Failed to send periodic task", "name", name, "error", err)
 		}
 	}
 
@@ -380,7 +380,7 @@ func (server *Server) RegisterPeriodicChain(spec, name string, signatures ...*ta
 		//send task
 		_, err = server.SendChain(chain)
 		if err != nil {
-			log.ERROR.Printf("periodic task failed. task name is: %s. error is %s", name, err.Error())
+			log.Error("Failed to send periodic task", "name", name, "error", err)
 		}
 	}
 
@@ -409,7 +409,7 @@ func (server *Server) RegisterPeriodicGroup(spec, name string, sendConcurrency i
 		//send task
 		_, err = server.SendGroup(group, sendConcurrency)
 		if err != nil {
-			log.ERROR.Printf("periodic task failed. task name is: %s. error is %s", name, err.Error())
+			log.Error("Failed to send periodic task", "name", name, "error", err)
 		}
 	}
 
@@ -439,7 +439,7 @@ func (server *Server) RegisterPeriodicChord(spec, name string, sendConcurrency i
 		//send task
 		_, err = server.SendChord(chord, sendConcurrency)
 		if err != nil {
-			log.ERROR.Printf("periodic task failed. task name is: %s. error is %s", name, err.Error())
+			log.Error("Failed to send periodic task", "name", name, "error", err)
 		}
 	}
 

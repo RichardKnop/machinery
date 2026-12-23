@@ -3,6 +3,7 @@ package machinery
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"os/signal"
@@ -59,21 +60,24 @@ func (worker *Worker) LaunchAsync(errorsChan chan<- error) {
 	broker := worker.server.GetBroker()
 
 	// Log some useful information about worker configuration
-	log.INFO.Printf("Launching a worker with the following settings:")
-	log.INFO.Printf("- Broker: %s", RedactURL(cnf.Broker))
-	if worker.Queue == "" {
-		log.INFO.Printf("- DefaultQueue: %s", cnf.DefaultQueue)
-	} else {
-		log.INFO.Printf("- CustomQueue: %s", worker.Queue)
+	queue := worker.Queue
+	if queue == "" {
+		queue = cnf.DefaultQueue
 	}
-	log.INFO.Printf("- ResultBackend: %s", RedactURL(cnf.ResultBackend))
+	settings := []any{
+		"broker", RedactURL(cnf.Broker),
+		"result_backend", RedactURL(cnf.ResultBackend),
+		"queue", queue,
+	}
 	if cnf.AMQP != nil {
-		log.INFO.Printf("- AMQP: %s", cnf.AMQP.Exchange)
-		log.INFO.Printf("  - Exchange: %s", cnf.AMQP.Exchange)
-		log.INFO.Printf("  - ExchangeType: %s", cnf.AMQP.ExchangeType)
-		log.INFO.Printf("  - BindingKey: %s", cnf.AMQP.BindingKey)
-		log.INFO.Printf("  - PrefetchCount: %d", cnf.AMQP.PrefetchCount)
+		settings = append(settings, slog.Group("amqp",
+			"exchange", cnf.AMQP.Exchange,
+			"exchange_type", cnf.AMQP.ExchangeType,
+			"binding_key", cnf.AMQP.BindingKey,
+			"prefetch_count", cnf.AMQP.PrefetchCount,
+		))
 	}
+	log.Info("Launching a worker", settings...)
 
 	var signalWG sync.WaitGroup
 	// Goroutine to start broker consumption and handle retries when broker connection dies
@@ -85,7 +89,7 @@ func (worker *Worker) LaunchAsync(errorsChan chan<- error) {
 				if worker.errorHandler != nil {
 					worker.errorHandler(err)
 				} else {
-					log.WARNING.Printf("Broker failed with error: %s", err)
+					log.Warn("Broker failed", "error", err)
 				}
 			} else {
 				signalWG.Wait()
@@ -102,12 +106,12 @@ func (worker *Worker) LaunchAsync(errorsChan chan<- error) {
 		// Goroutine Handle SIGINT and SIGTERM signals
 		go func() {
 			for s := range sig {
-				log.WARNING.Printf("Signal received: %v", s)
+				log.Warn("Signal received", "signal", s.String())
 				signalsReceived++
 
 				if signalsReceived < 2 {
 					// After first Ctrl+C start quitting the worker gracefully
-					log.WARNING.Print("Waiting for running tasks to finish before shutting down")
+					log.Warn("Waiting for running tasks to finish before shutting down")
 					signalWG.Add(1)
 					go func() {
 						worker.Quit()
@@ -158,7 +162,7 @@ func (worker *Worker) Process(signature *tasks.Signature) error {
 	// signature, go directly to task failed without checking whether to retry
 	if err != nil {
 		if failedErr := worker.taskFailed(signature, err); failedErr != nil {
-			log.ERROR.Printf("Failed to handle failure of task %s: %s", signature.UUID, failedErr)
+			log.Error("Failed to handle failure of a task", "task_uuid", signature.UUID, "error", failedErr)
 		}
 		return err
 	}
@@ -228,7 +232,7 @@ func (worker *Worker) taskRetry(signature *tasks.Signature) error {
 	eta := time.Now().UTC().Add(time.Second * time.Duration(signature.RetryTimeout))
 	signature.ETA = &eta
 
-	log.WARNING.Printf("Task %s failed. Going to retry in %d seconds.", signature.UUID, signature.RetryTimeout)
+	log.Warn("Task failed, going to retry", "task_uuid", signature.UUID, "task", signature.Name, "retry_in", time.Second*time.Duration(signature.RetryTimeout))
 
 	// Send the task back to the queue
 	_, err := worker.server.SendTask(signature)
@@ -258,7 +262,7 @@ func (worker *Worker) retryTaskIn(signature *tasks.Signature, retryIn time.Durat
 	eta := time.Now().UTC().Add(retryIn)
 	signature.ETA = &eta
 
-	log.WARNING.Printf("Task %s failed. Going to retry in %.0f seconds.", signature.UUID, retryIn.Seconds())
+	log.Warn("Task failed, going to retry", "task_uuid", signature.UUID, "task", signature.Name, "retry_in", retryIn)
 
 	// Send the task back to the queue
 	_, err := worker.server.SendTask(signature)
@@ -277,11 +281,11 @@ func (worker *Worker) taskSucceeded(signature *tasks.Signature, taskResults []*t
 	var debugResults = "[]"
 	results, err := tasks.ReflectTaskResults(taskResults)
 	if err != nil {
-		log.WARNING.Print(err)
+		log.Warn("Failed to read results of a task", "task_uuid", signature.UUID, "error", err)
 	} else {
 		debugResults = tasks.HumanReadableResults(results)
 	}
-	log.DEBUG.Printf("Processed task %s. Results = %s", signature.UUID, debugResults)
+	log.Debug("Processed task", "task_uuid", signature.UUID, "task", signature.Name, "results", debugResults)
 
 	// Trigger success callbacks
 
@@ -297,7 +301,7 @@ func (worker *Worker) taskSucceeded(signature *tasks.Signature, taskResults []*t
 		}
 
 		if _, err := worker.server.SendTask(successTask); err != nil {
-			log.ERROR.Printf("Failed to send success callback %s of task %s: %s", successTask.Name, signature.UUID, err)
+			log.Error("Failed to send success callback", "task_uuid", signature.UUID, "callback", successTask.Name, "error", err)
 		}
 	}
 
@@ -343,15 +347,14 @@ func (worker *Worker) taskSucceeded(signature *tasks.Signature, taskResults []*t
 	)
 	if errors.Is(err, amqp.ErrGroupStatesConsumed) {
 		// Tasks finished at the same time, the worker reading their states triggers the chord
-		log.DEBUG.Printf("Chord of group %s is triggered by another task", signature.GroupUUID)
+		log.Debug("Chord is triggered by another task", "group_uuid", signature.GroupUUID)
 		return nil
 	}
 	if err != nil {
-		log.ERROR.Printf(
-			"Failed to get tasks states for group:[%s]. Task count:[%d]. The chord may not be triggered. Error:[%s]",
-			signature.GroupUUID,
-			signature.GroupTaskCount,
-			err,
+		log.Error("Failed to get task states of a group, the chord may not be triggered",
+			"group_uuid", signature.GroupUUID,
+			"task_count", signature.GroupTaskCount,
+			"error", err,
 		)
 		return nil
 	}
@@ -360,7 +363,7 @@ func (worker *Worker) taskSucceeded(signature *tasks.Signature, taskResults []*t
 	if worker.hasAMQPBackend() {
 		defer func() {
 			if err := worker.server.GetBackend().PurgeGroupMeta(signature.GroupUUID); err != nil {
-				log.WARNING.Printf("Failed to purge meta data of group %s: %s", signature.GroupUUID, err)
+				log.Warn("Failed to purge meta data of a group", "group_uuid", signature.GroupUUID, "error", err)
 			}
 		}()
 	}
@@ -401,7 +404,7 @@ func (worker *Worker) taskFailed(signature *tasks.Signature, taskErr error) erro
 	if worker.errorHandler != nil {
 		worker.errorHandler(taskErr)
 	} else {
-		log.ERROR.Printf("Failed processing task %s. Error = %v", signature.UUID, taskErr)
+		log.Error("Failed processing task", "task_uuid", signature.UUID, "task", signature.Name, "error", taskErr)
 	}
 
 	// Trigger error callbacks
@@ -413,7 +416,7 @@ func (worker *Worker) taskFailed(signature *tasks.Signature, taskErr error) erro
 		}}, errorTask.Args...)
 		errorTask.Args = args
 		if _, err := worker.server.SendTask(errorTask); err != nil {
-			log.ERROR.Printf("Failed to send error callback %s of task %s: %s", errorTask.Name, signature.UUID, err)
+			log.Error("Failed to send error callback", "task_uuid", signature.UUID, "callback", errorTask.Name, "error", err)
 		}
 	}
 
