@@ -43,6 +43,7 @@ Machinery is an asynchronous task queue/job queue based on distributed message p
   * [Periodic Chains](#periodic-chains)
   * [Periodic Chords](#periodic-chords)
 * [Upgrading](#upgrading)
+  * [From v2.1.0](#from-v210)
   * [From v2.0.16 or older](#from-v2016-or-older)
 * [Development](#development)
   * [Testing](#testing)
@@ -1150,7 +1151,17 @@ if err != nil {
 
 ### Upgrading
 
+#### From v2.1.0
+
+* If you create the MongoDB or Pub/Sub client yourself, change the import to `go.mongodb.org/mongo-driver/v2` or `cloud.google.com/go/pubsub/v2`.
+* MongoDB 4.4 or newer is required.
+* Logs are written using `log/slog`, and the text of most messages is different. See [Custom Logger](#custom-logger).
+* The Redis lock now uses `TLSConfig`, so its server has to support TLS if it is set. A password containing `:` has to be written as `:pass:word@host`, as for the broker and backend.
+* Sending chords with the null backend returns `ErrChordsNotSupported`.
+
 #### From v2.0.16 or older
+
+Read the section above too.
 
 * Go 1.26 or newer is required, as security fixes of dependencies need it.
 * The AMQP result backend now uses durable queues, as recent versions of RabbitMQ reject transient ones by default. RabbitMQ does not allow the same queue to be declared both ways, so applications sharing results have to be upgraded together, ideally once all pending tasks have finished. This includes applications still using v1.
