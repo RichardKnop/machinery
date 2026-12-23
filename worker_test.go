@@ -21,9 +21,24 @@ import (
 func TestRedactURL(t *testing.T) {
 	t.Parallel()
 
-	broker := "amqp://guest:guest@localhost:5672"
-	redactedURL := machinery.RedactURL(broker)
-	assert.Equal(t, "amqp://localhost:5672", redactedURL)
+	for url, expected := range map[string]string{
+		"":                                            "",
+		"amqp://guest:secret@localhost:5672":          "amqp://localhost:5672",
+		"redis://user:secret@localhost:6379/0":        "redis://localhost:6379",
+		"redis://:sec/ret@localhost:6379":             "redis://localhost:6379",
+		"redis://:12/ret@localhost:6379":              "redis://localhost:6379",
+		"mongodb://u:secret@h1:1,h2:2/db?a=b":         "mongodb://h1:1,h2:2",
+		"https://sqs.example.com/123":                 "https://sqs.example.com",
+		"localhost:6379":                              "localhost:6379",
+		"127.0.0.1:6379":                              "127.0.0.1:6379",
+		"secret@127.0.0.1:6379":                       "127.0.0.1:6379",
+		"user:secret@localhost:6379":                  "localhost:6379",
+		"user:sec@ret@localhost:6379":                 "localhost:6379",
+		"amqp://u:secret@h1:1;amqp://u:secret@h2:2":   "amqp://h2:2",
+		"amqp://u:secret@h1:1/;amqp://u:secret@h2:2/": "amqp://h2:2",
+	} {
+		assert.Equal(t, expected, machinery.RedactURL(url), url)
+	}
 }
 
 func TestPreConsumeHandler(t *testing.T) {
