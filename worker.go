@@ -1,6 +1,7 @@
 package machinery
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -11,8 +12,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-
-	"github.com/opentracing/opentracing-go"
 
 	"github.com/RichardKnop/machinery/v2/backends/amqp"
 	"github.com/RichardKnop/machinery/v2/brokers/errs"
@@ -147,7 +146,7 @@ func (worker *Worker) Quit() {
 }
 
 // Process handles received tasks and triggers success/error callbacks
-func (worker *Worker) Process(signature *tasks.Signature) error {
+func (worker *Worker) Process(signature *tasks.Signature) (err error) {
 	// If the task is not registered with this worker, do not continue
 	// but only return nil as we do not want to restart the worker process
 	if !worker.server.IsTaskRegistered(signature.Name) {
@@ -164,23 +163,29 @@ func (worker *Worker) Process(signature *tasks.Signature) error {
 		return fmt.Errorf("Set state to 'received' for task %s returned error: %s", signature.UUID, err)
 	}
 
+	// The span belongs to the trace which sent the task. It ends after sending retries and
+	// callbacks, which are part of the trace too.
+	ctx, span := tracing.StartConsumer(context.Background(), signature)
+	defer func() {
+		if err != nil && !errors.Is(err, errs.ErrStopTaskDeletion) {
+			tracing.Fail(span, err)
+		}
+		span.End()
+	}()
+
 	// Prepare task for processing
 	task, err := tasks.NewWithSignature(taskFunc, signature)
 	// if this failed, it means the task is malformed, probably has invalid
 	// signature, go directly to task failed without checking whether to retry
 	if err != nil {
-		if failedErr := worker.taskFailed(signature, err); failedErr != nil {
+		if failedErr := worker.taskFailed(ctx, signature, err); failedErr != nil {
 			log.Error("Failed to handle failure of a task", "task_uuid", signature.UUID, "error", failedErr)
 		}
 		return err
 	}
 
-	// try to extract trace span from headers and add it to the function context
-	// so it can be used inside the function if it has context.Context as the first
-	// argument. Start a new span if it isn't found.
-	taskSpan := tracing.StartSpanFromHeaders(signature.Headers, signature.Name)
-	tracing.AnnotateSpanWithSignatureInfo(taskSpan, signature)
-	task.Context = opentracing.ContextWithSpan(task.Context, taskSpan)
+	// Tasks with a context.Context as the first argument can use the span and baggage
+	task.Context = tasks.ContextWithSignature(ctx, signature)
 
 	// Update task state to STARTED
 	if err = worker.server.GetBackend().SetStateStarted(signature); err != nil {
@@ -206,25 +211,29 @@ func (worker *Worker) Process(signature *tasks.Signature) error {
 		if ok {
 			// There is no limit if RetryCount was never set
 			if signature.RetryCount == noRetriesLeft {
-				return worker.taskFailed(signature, err)
+				tracing.Fail(span, err)
+				return worker.taskFailed(ctx, signature, err)
 			}
-			return worker.retryTaskIn(signature, retriableErr.RetryIn())
+			span.RecordError(err) // not a failure, the task can be waiting for something
+			return worker.retryTaskIn(ctx, signature, retriableErr.RetryIn())
 		}
+
+		tracing.Fail(span, err)
 
 		// Otherwise, execute default retry logic based on signature.RetryCount
 		// and signature.RetryTimeout values
 		if signature.RetryCount > 0 {
-			return worker.taskRetry(signature)
+			return worker.taskRetry(ctx, signature)
 		}
 
-		return worker.taskFailed(signature, err)
+		return worker.taskFailed(ctx, signature, err)
 	}
 
-	return worker.taskSucceeded(signature, results)
+	return worker.taskSucceeded(ctx, signature, results)
 }
 
 // retryTask decrements RetryCount counter and republishes the task to the queue
-func (worker *Worker) taskRetry(signature *tasks.Signature) error {
+func (worker *Worker) taskRetry(ctx context.Context, signature *tasks.Signature) error {
 	// Update task state to RETRY
 	if err := worker.server.GetBackend().SetStateRetry(signature); err != nil {
 		return fmt.Errorf("Set state to 'retry' for task %s returned error: %s", signature.UUID, err)
@@ -243,7 +252,7 @@ func (worker *Worker) taskRetry(signature *tasks.Signature) error {
 	log.Warn("Task failed, going to retry", "task_uuid", signature.UUID, "task", signature.Name, "retry_in", time.Second*time.Duration(signature.RetryTimeout))
 
 	// Send the task back to the queue
-	_, err := worker.server.SendTask(signature)
+	_, err := worker.server.SendTaskWithContext(ctx, signature)
 	return err
 }
 
@@ -258,7 +267,7 @@ func decrementRetryCount(signature *tasks.Signature) {
 }
 
 // taskRetryIn republishes the task to the queue with ETA of now + retryIn.Seconds()
-func (worker *Worker) retryTaskIn(signature *tasks.Signature, retryIn time.Duration) error {
+func (worker *Worker) retryTaskIn(ctx context.Context, signature *tasks.Signature, retryIn time.Duration) error {
 	// Update task state to RETRY
 	if err := worker.server.GetBackend().SetStateRetry(signature); err != nil {
 		return fmt.Errorf("Set state to 'retry' for task %s returned error: %s", signature.UUID, err)
@@ -273,13 +282,13 @@ func (worker *Worker) retryTaskIn(signature *tasks.Signature, retryIn time.Durat
 	log.Warn("Task failed, going to retry", "task_uuid", signature.UUID, "task", signature.Name, "retry_in", retryIn)
 
 	// Send the task back to the queue
-	_, err := worker.server.SendTask(signature)
+	_, err := worker.server.SendTaskWithContext(ctx, signature)
 	return err
 }
 
 // taskSucceeded updates the task state and triggers success callbacks or a
 // chord callback if this was the last task of a group with a chord callback
-func (worker *Worker) taskSucceeded(signature *tasks.Signature, taskResults []*tasks.TaskResult) error {
+func (worker *Worker) taskSucceeded(ctx context.Context, signature *tasks.Signature, taskResults []*tasks.TaskResult) error {
 	// Update task state to SUCCESS
 	if err := worker.server.GetBackend().SetStateSuccess(signature, taskResults); err != nil {
 		return fmt.Errorf("Set state to 'success' for task %s returned error: %s", signature.UUID, err)
@@ -308,7 +317,7 @@ func (worker *Worker) taskSucceeded(signature *tasks.Signature, taskResults []*t
 			}
 		}
 
-		if _, err := worker.server.SendTask(successTask); err != nil {
+		if _, err := worker.server.SendTaskWithContext(ctx, successTask); err != nil {
 			log.Error("Failed to send success callback", "task_uuid", signature.UUID, "callback", successTask.Name, "error", err)
 		}
 	}
@@ -394,7 +403,7 @@ func (worker *Worker) taskSucceeded(signature *tasks.Signature, taskResults []*t
 	}
 
 	// Send the chord task
-	_, err = worker.server.SendTask(signature.ChordCallback)
+	_, err = worker.server.SendTaskWithContext(ctx, signature.ChordCallback)
 	if err != nil {
 		return err
 	}
@@ -403,7 +412,7 @@ func (worker *Worker) taskSucceeded(signature *tasks.Signature, taskResults []*t
 }
 
 // taskFailed updates the task state and triggers error callbacks
-func (worker *Worker) taskFailed(signature *tasks.Signature, taskErr error) error {
+func (worker *Worker) taskFailed(ctx context.Context, signature *tasks.Signature, taskErr error) error {
 	// Update task state to FAILURE
 	if err := worker.server.GetBackend().SetStateFailure(signature, taskErr.Error()); err != nil {
 		return fmt.Errorf("Set state to 'failure' for task %s returned error: %s", signature.UUID, err)
@@ -423,7 +432,7 @@ func (worker *Worker) taskFailed(signature *tasks.Signature, taskErr error) erro
 			Value: taskErr.Error(),
 		}}, errorTask.Args...)
 		errorTask.Args = args
-		if _, err := worker.server.SendTask(errorTask); err != nil {
+		if _, err := worker.server.SendTaskWithContext(ctx, errorTask); err != nil {
 			log.Error("Failed to send error callback", "task_uuid", signature.UUID, "callback", errorTask.Name, "error", err)
 		}
 	}

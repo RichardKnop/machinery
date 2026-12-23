@@ -1,141 +1,100 @@
+// Package tracing creates OpenTelemetry spans for sending and running tasks. It uses the global
+// tracer provider and propagator, which do nothing unless the application sets them.
 package tracing
 
 import (
-	"encoding/json"
+	"context"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/RichardKnop/machinery/v2/tasks"
-
-	opentracing "github.com/opentracing/opentracing-go"
-	opentracing_ext "github.com/opentracing/opentracing-go/ext"
-	opentracing_log "github.com/opentracing/opentracing-go/log"
 )
 
-// opentracing tags
+const tracerName = "github.com/RichardKnop/machinery/v2"
+
+// Workflows, used as an attribute of spans
 var (
-	MachineryTag     = opentracing.Tag{Key: string(opentracing_ext.Component), Value: "machinery"}
-	WorkflowGroupTag = opentracing.Tag{Key: "machinery.workflow", Value: "group"}
-	WorkflowChordTag = opentracing.Tag{Key: "machinery.workflow", Value: "chord"}
-	WorkflowChainTag = opentracing.Tag{Key: "machinery.workflow", Value: "chain"}
+	WorkflowGroup = attribute.String("machinery.workflow", "group")
+	WorkflowChord = attribute.String("machinery.workflow", "chord")
+	WorkflowChain = attribute.String("machinery.workflow", "chain")
 )
 
-// StartSpanFromHeaders will extract a span from the signature headers
-// and start a new span with the given operation name.
-func StartSpanFromHeaders(headers tasks.Headers, operationName string) opentracing.Span {
-	// Try to extract the span context from the carrier.
-	spanContext, err := opentracing.GlobalTracer().Extract(opentracing.TextMap, headers)
-
-	// Create a new span from the span context if found or start a new trace with the function name.
-	// For clarity add the machinery component tag.
-	span := opentracing.StartSpan(
-		operationName,
-		ConsumerOption(spanContext),
-		MachineryTag,
+func start(ctx context.Context, name string, kind trace.SpanKind, attributes []attribute.KeyValue) (context.Context, trace.Span) {
+	return otel.Tracer(tracerName).Start(ctx, name,
+		trace.WithSpanKind(kind),
+		trace.WithAttributes(attribute.String("component", "machinery")),
+		trace.WithAttributes(attributes...),
 	)
+}
 
-	// Log any error but don't fail
+// StartProducer starts a span for sending tasks
+func StartProducer(ctx context.Context, name string, attributes ...attribute.KeyValue) (context.Context, trace.Span) {
+	return start(ctx, name, trace.SpanKindProducer, attributes)
+}
+
+// StartConsumer starts a span for running a task. It belongs to the trace which sent the task.
+func StartConsumer(ctx context.Context, signature *tasks.Signature) (context.Context, trace.Span) {
+	if signature.Headers != nil {
+		ctx = otel.GetTextMapPropagator().Extract(ctx, signature.Headers)
+	}
+	return start(ctx, signature.Name, trace.SpanKindConsumer, signatureAttributes(signature))
+}
+
+// End ends a span, which is marked as failed if there is an error
+func End(span trace.Span, err error) {
 	if err != nil {
-		span.LogFields(opentracing_log.Error(err))
+		Fail(span, err)
 	}
-
-	return span
+	span.End()
 }
 
-// HeadersWithSpan will inject a span into the signature headers
-func HeadersWithSpan(headers tasks.Headers, span opentracing.Span) tasks.Headers {
-	// check if the headers aren't nil
-	if headers == nil {
-		headers = make(tasks.Headers)
+// Fail marks a span as failed
+func Fail(span trace.Span, err error) {
+	span.RecordError(err)
+	span.SetStatus(codes.Error, err.Error())
+}
+
+// Inject adds the trace and baggage of the context to the headers of tasks
+func Inject(ctx context.Context, signatures ...*tasks.Signature) {
+	for _, signature := range signatures {
+		if signature.Headers == nil {
+			signature.Headers = make(tasks.Headers)
+		}
+		otel.GetTextMapPropagator().Inject(ctx, signature.Headers)
 	}
+}
 
-	if err := opentracing.GlobalTracer().Inject(span.Context(), opentracing.TextMap, headers); err != nil {
-		span.LogFields(opentracing_log.Error(err))
+func signatureAttributes(signature *tasks.Signature) []attribute.KeyValue {
+	attributes := []attribute.KeyValue{
+		attribute.String("signature.name", signature.Name),
+		attribute.String("signature.uuid", signature.UUID),
 	}
-
-	return headers
-}
-
-type consumerOption struct {
-	producerContext opentracing.SpanContext
-}
-
-func (c consumerOption) Apply(o *opentracing.StartSpanOptions) {
-	if c.producerContext != nil {
-		opentracing.FollowsFrom(c.producerContext).Apply(o)
-	}
-	opentracing_ext.SpanKindConsumer.Apply(o)
-}
-
-// ConsumerOption ...
-func ConsumerOption(producer opentracing.SpanContext) opentracing.StartSpanOption {
-	return consumerOption{producer}
-}
-
-type producerOption struct{}
-
-func (p producerOption) Apply(o *opentracing.StartSpanOptions) {
-	opentracing_ext.SpanKindProducer.Apply(o)
-}
-
-// ProducerOption ...
-func ProducerOption() opentracing.StartSpanOption {
-	return producerOption{}
-}
-
-// AnnotateSpanWithSignatureInfo ...
-func AnnotateSpanWithSignatureInfo(span opentracing.Span, signature *tasks.Signature) {
-	// tag the span with some info about the signature
-	span.SetTag("signature.name", signature.Name)
-	span.SetTag("signature.uuid", signature.UUID)
-
 	if signature.GroupUUID != "" {
-		span.SetTag("signature.group.uuid", signature.GroupUUID)
+		attributes = append(attributes, attribute.String("signature.group.uuid", signature.GroupUUID))
 	}
-
 	if signature.ChordCallback != nil {
-		span.SetTag("signature.chord.callback.uuid", signature.ChordCallback.UUID)
-		span.SetTag("signature.chord.callback.name", signature.ChordCallback.Name)
+		attributes = append(attributes,
+			attribute.String("signature.chord.callback.uuid", signature.ChordCallback.UUID),
+			attribute.String("signature.chord.callback.name", signature.ChordCallback.Name),
+		)
 	}
+	return attributes
 }
 
-// AnnotateSpanWithChainInfo ...
-func AnnotateSpanWithChainInfo(span opentracing.Span, chain *tasks.Chain) {
-	// tag the span with some info about the chain
-	span.SetTag("chain.tasks.length", len(chain.Tasks))
-
-	// inject the tracing span into the tasks signature headers
-	for _, signature := range chain.Tasks {
-		signature.Headers = HeadersWithSpan(signature.Headers, span)
-	}
+// SetSignature describes a task which is sent
+func SetSignature(span trace.Span, signature *tasks.Signature) {
+	span.SetAttributes(signatureAttributes(signature)...)
 }
 
-// AnnotateSpanWithGroupInfo ...
-func AnnotateSpanWithGroupInfo(span opentracing.Span, group *tasks.Group, sendConcurrency int) {
-	// tag the span with some info about the group
-	span.SetTag("group.uuid", group.GroupUUID)
-	span.SetTag("group.tasks.length", len(group.Tasks))
-	span.SetTag("group.concurrency", sendConcurrency)
-
-	// encode the task uuids to json, if that fails just dump it in
-	if taskUUIDs, err := json.Marshal(group.GetUUIDs()); err == nil {
-		span.SetTag("group.tasks", string(taskUUIDs))
-	} else {
-		span.SetTag("group.tasks", group.GetUUIDs())
-	}
-
-	// inject the tracing span into the tasks signature headers
-	for _, signature := range group.Tasks {
-		signature.Headers = HeadersWithSpan(signature.Headers, span)
-	}
-}
-
-// AnnotateSpanWithChordInfo ...
-func AnnotateSpanWithChordInfo(span opentracing.Span, chord *tasks.Chord, sendConcurrency int) {
-	// tag the span with chord specific info
-	span.SetTag("chord.callback.uuid", chord.Callback.UUID)
-
-	// inject the tracing span into the callback signature
-	chord.Callback.Headers = HeadersWithSpan(chord.Callback.Headers, span)
-
-	// tag the span for the group part of the chord
-	AnnotateSpanWithGroupInfo(span, chord.Group, sendConcurrency)
+// SetGroup describes a group which is sent
+func SetGroup(span trace.Span, group *tasks.Group, sendConcurrency int) {
+	span.SetAttributes(
+		attribute.String("group.uuid", group.GroupUUID),
+		attribute.Int("group.tasks.length", len(group.Tasks)),
+		attribute.Int("group.concurrency", sendConcurrency),
+		attribute.StringSlice("group.tasks", group.GetUUIDs()),
+	)
 }

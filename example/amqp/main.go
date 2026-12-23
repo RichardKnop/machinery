@@ -10,6 +10,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/urfave/cli"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/baggage"
 
 	"github.com/RichardKnop/machinery/v2"
 	"github.com/RichardKnop/machinery/v2/config"
@@ -19,8 +22,6 @@ import (
 	amqpbroker "github.com/RichardKnop/machinery/v2/brokers/amqp"
 	exampletasks "github.com/RichardKnop/machinery/v2/example/tasks"
 	eagerlock "github.com/RichardKnop/machinery/v2/locks/eager"
-	"github.com/opentracing/opentracing-go"
-	opentracinglog "github.com/opentracing/opentracing-go/log"
 )
 
 var (
@@ -257,12 +258,20 @@ func send() error {
 	 * set a batch id as baggage so it can travel all the way into
 	 * the worker functions.
 	 */
-	span, ctx := opentracing.StartSpanFromContext(context.Background(), "send")
-	defer span.Finish()
+	ctx, span := otel.Tracer("example").Start(context.Background(), "send")
+	defer span.End()
 
 	batchID := uuid.New().String()
-	span.SetBaggageItem("batch.id", batchID)
-	span.LogFields(opentracinglog.String("batch.id", batchID))
+	member, err := baggage.NewMember("batch.id", batchID)
+	if err != nil {
+		return err
+	}
+	bag, err := baggage.New(member)
+	if err != nil {
+		return err
+	}
+	ctx = baggage.ContextWithBaggage(ctx, bag)
+	span.SetAttributes(attribute.String("batch.id", batchID))
 
 	slog.Info("Starting batch", "batch_id", batchID)
 	/*

@@ -7,9 +7,8 @@ import (
 	"reflect"
 	"runtime/debug"
 
-	opentracing "github.com/opentracing/opentracing-go"
-	opentracing_ext "github.com/opentracing/opentracing-go/ext"
-	opentracing_log "github.com/opentracing/opentracing-go/log"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/RichardKnop/machinery/v2/log"
 )
@@ -45,11 +44,16 @@ func SignatureFromContext(ctx context.Context) *Signature {
 	return signature
 }
 
+// ContextWithSignature returns a context for running a task, see SignatureFromContext
+func ContextWithSignature(ctx context.Context, signature *Signature) context.Context {
+	return context.WithValue(ctx, signatureCtx, signature)
+}
+
 // NewWithSignature is the same as New but injects the signature
 func NewWithSignature(taskFunc interface{}, signature *Signature) (*Task, error) {
 	args := signature.Args
 	ctx := context.Background()
-	ctx = context.WithValue(ctx, signatureCtx, signature)
+	ctx = ContextWithSignature(ctx, signature)
 	task := &Task{
 		TaskFunc: reflect.ValueOf(taskFunc),
 		Context:  ctx,
@@ -100,11 +104,6 @@ func New(taskFunc interface{}, args []Arg) (*Task, error) {
 //     argument list).
 //  2. The task func itself returns a non-nil error.
 func (t *Task) Call() (taskResults []*TaskResult, err error) {
-	// retrieve the span from the task's context and finish it as soon as this function returns
-	if span := opentracing.SpanFromContext(t.Context); span != nil {
-		defer span.Finish()
-	}
-
 	defer func() {
 		// Recover from panic and set err.
 		if e := recover(); e != nil {
@@ -117,17 +116,11 @@ func (t *Task) Call() (taskResults []*TaskResult, err error) {
 				err = errors.New(e)
 			}
 
-			// mark the span as failed and dump the error and stack trace to the span
-			if span := opentracing.SpanFromContext(t.Context); span != nil {
-				opentracing_ext.Error.Set(span, true)
-				span.LogFields(
-					opentracing_log.Error(err),
-					opentracing_log.Object("stack", string(debug.Stack())),
-				)
-			}
+			stack := string(debug.Stack())
+			trace.SpanFromContext(t.Context).AddEvent("panic", trace.WithAttributes(attribute.String("stack", stack)))
 
 			// Print stack trace
-			log.Error("Task panicked", "error", err, "stack", string(debug.Stack()))
+			log.Error("Task panicked", "error", err, "stack", stack)
 		}
 	}()
 

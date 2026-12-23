@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/robfig/cron/v3"
+	"go.opentelemetry.io/otel/attribute"
 
 	"github.com/RichardKnop/machinery/v2/backends/null"
 	"github.com/RichardKnop/machinery/v2/backends/result"
@@ -21,7 +22,6 @@ import (
 	backendsiface "github.com/RichardKnop/machinery/v2/backends/iface"
 	brokersiface "github.com/RichardKnop/machinery/v2/brokers/iface"
 	lockiface "github.com/RichardKnop/machinery/v2/locks/iface"
-	opentracing "github.com/opentracing/opentracing-go"
 )
 
 // ErrChordsNotSupported is returned when sending a chord with the null backend. It does not
@@ -152,12 +152,11 @@ func (server *Server) GetRegisteredTask(name string) (interface{}, error) {
 }
 
 // SendTaskWithContext will inject the trace context in the signature headers before publishing it
-func (server *Server) SendTaskWithContext(ctx context.Context, signature *tasks.Signature) (*result.AsyncResult, error) {
-	span, _ := opentracing.StartSpanFromContext(ctx, "SendTask", tracing.ProducerOption(), tracing.MachineryTag)
-	defer span.Finish()
+func (server *Server) SendTaskWithContext(ctx context.Context, signature *tasks.Signature) (_ *result.AsyncResult, err error) {
+	ctx, span := tracing.StartProducer(ctx, "SendTask")
+	defer func() { tracing.End(span, err) }()
 
-	// tag the span with some info about the signature
-	signature.Headers = tracing.HeadersWithSpan(signature.Headers, span)
+	tracing.Inject(ctx, signature)
 
 	// Make sure result backend is defined
 	if server.backend == nil {
@@ -169,6 +168,7 @@ func (server *Server) SendTaskWithContext(ctx context.Context, signature *tasks.
 		taskID := uuid.New().String()
 		signature.UUID = fmt.Sprintf("task_%v", taskID)
 	}
+	tracing.SetSignature(span, signature)
 
 	// Set initial task state to PENDING
 	if err := server.backend.SetStatePending(signature); err != nil {
@@ -192,31 +192,31 @@ func (server *Server) SendTask(signature *tasks.Signature) (*result.AsyncResult,
 }
 
 // SendChainWithContext will inject the trace context in all the signature headers before publishing it
-func (server *Server) SendChainWithContext(ctx context.Context, chain *tasks.Chain) (*result.ChainAsyncResult, error) {
-	span, _ := opentracing.StartSpanFromContext(ctx, "SendChain", tracing.ProducerOption(), tracing.MachineryTag, tracing.WorkflowChainTag)
-	defer span.Finish()
+func (server *Server) SendChainWithContext(ctx context.Context, chain *tasks.Chain) (_ *result.ChainAsyncResult, err error) {
+	ctx, span := tracing.StartProducer(ctx, "SendChain", tracing.WorkflowChain, attribute.Int("chain.tasks.length", len(chain.Tasks)))
+	defer func() { tracing.End(span, err) }()
 
-	tracing.AnnotateSpanWithChainInfo(span, chain)
+	tracing.Inject(ctx, chain.Tasks...)
 
-	return server.SendChain(chain)
-}
-
-// SendChain triggers a chain of tasks
-func (server *Server) SendChain(chain *tasks.Chain) (*result.ChainAsyncResult, error) {
-	_, err := server.SendTask(chain.Tasks[0])
-	if err != nil {
+	if _, err := server.SendTaskWithContext(ctx, chain.Tasks[0]); err != nil {
 		return nil, err
 	}
 
 	return result.NewChainAsyncResult(chain.Tasks, server.backend), nil
 }
 
-// SendGroupWithContext will inject the trace context in all the signature headers before publishing it
-func (server *Server) SendGroupWithContext(ctx context.Context, group *tasks.Group, sendConcurrency int) ([]*result.AsyncResult, error) {
-	span, _ := opentracing.StartSpanFromContext(ctx, "SendGroup", tracing.ProducerOption(), tracing.MachineryTag, tracing.WorkflowGroupTag)
-	defer span.Finish()
+// SendChain triggers a chain of tasks
+func (server *Server) SendChain(chain *tasks.Chain) (*result.ChainAsyncResult, error) {
+	return server.SendChainWithContext(context.Background(), chain)
+}
 
-	tracing.AnnotateSpanWithGroupInfo(span, group, sendConcurrency)
+// SendGroupWithContext will inject the trace context in all the signature headers before publishing it
+func (server *Server) SendGroupWithContext(ctx context.Context, group *tasks.Group, sendConcurrency int) (_ []*result.AsyncResult, err error) {
+	ctx, span := tracing.StartProducer(ctx, "SendGroup", tracing.WorkflowGroup)
+	defer func() { tracing.End(span, err) }()
+
+	tracing.SetGroup(span, group, sendConcurrency)
+	tracing.Inject(ctx, group.Tasks...)
 
 	// Make sure result backend is defined
 	if server.backend == nil {
@@ -295,17 +295,18 @@ func (server *Server) SendGroup(group *tasks.Group, sendConcurrency int) ([]*res
 }
 
 // SendChordWithContext will inject the trace context in all the signature headers before publishing it
-func (server *Server) SendChordWithContext(ctx context.Context, chord *tasks.Chord, sendConcurrency int) (*result.ChordAsyncResult, error) {
-	span, _ := opentracing.StartSpanFromContext(ctx, "SendChord", tracing.ProducerOption(), tracing.MachineryTag, tracing.WorkflowChordTag)
-	defer span.Finish()
+func (server *Server) SendChordWithContext(ctx context.Context, chord *tasks.Chord, sendConcurrency int) (_ *result.ChordAsyncResult, err error) {
+	ctx, span := tracing.StartProducer(ctx, "SendChord", tracing.WorkflowChord, attribute.String("chord.callback.uuid", chord.Callback.UUID))
+	defer func() { tracing.End(span, err) }()
 
-	tracing.AnnotateSpanWithChordInfo(span, chord, sendConcurrency)
+	tracing.SetGroup(span, chord.Group, sendConcurrency)
+	tracing.Inject(ctx, chord.Callback)
 
 	if _, ok := server.backend.(*null.Backend); ok {
 		return nil, ErrChordsNotSupported
 	}
 
-	_, err := server.SendGroupWithContext(ctx, chord.Group, sendConcurrency)
+	_, err = server.SendGroupWithContext(ctx, chord.Group, sendConcurrency)
 	if err != nil {
 		return nil, err
 	}
