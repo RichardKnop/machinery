@@ -16,6 +16,9 @@ var (
 	ErrRedisLockFailed = errors.New("redis lock: failed to acquire lock")
 )
 
+// retryInterval is the pause between the attempts of LockWithRetries
+const retryInterval = 500 * time.Millisecond
+
 type Lock struct {
 	rclient  redis.UniversalClient
 	retries  int
@@ -23,10 +26,7 @@ type Lock struct {
 }
 
 func New(cnf *config.Config, addrs []string, db, retries int) Lock {
-	if retries <= 0 {
-		return Lock{}
-	}
-	lock := Lock{retries: retries}
+	lock := Lock{retries: max(retries, 0), interval: retryInterval}
 
 	hosts, username, password := utils.SplitRedisAddrs(addrs)
 	ropt := &redis.UniversalOptions{
@@ -34,6 +34,9 @@ func New(cnf *config.Config, addrs []string, db, retries int) Lock {
 		DB:       db,
 		Username: username,
 		Password: password,
+	}
+	if cnf.TLSConfig != nil {
+		ropt.TLSConfig = cnf.TLSConfig
 	}
 	if cnf.Redis != nil {
 		ropt.MasterName = cnf.Redis.MasterName
@@ -54,13 +57,15 @@ func New(cnf *config.Config, addrs []string, db, retries int) Lock {
 
 func (r Lock) LockWithRetries(key string, unixTsToExpireNs int64) error {
 	for i := 0; i <= r.retries; i++ {
+		if i > 0 {
+			time.Sleep(r.interval)
+		}
+
 		err := r.Lock(key, unixTsToExpireNs)
 		if err == nil {
 			// 成功拿到锁，返回
 			return nil
 		}
-
-		time.Sleep(r.interval)
 	}
 	return ErrRedisLockFailed
 }
