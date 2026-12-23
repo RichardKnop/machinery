@@ -202,7 +202,17 @@ func (b *Backend) GetState(taskUUID string) (*tasks.TaskState, error) {
 	if err != nil {
 		return nil, err
 	}
+	decodeBinaryResults(state)
 	return state, nil
+}
+
+// decodeBinaryResults converts results of type []byte from the type used by the driver
+func decodeBinaryResults(state *tasks.TaskState) {
+	for _, result := range state.Results {
+		if binary, ok := result.Value.(bson.Binary); ok {
+			result.Value = binary.Data
+		}
+	}
 }
 
 // PurgeState deletes stored task state
@@ -263,6 +273,7 @@ func (b *Backend) getStates(taskUUIDs ...string) ([]*tasks.TaskState, error) {
 		if err := cur.Decode(state); err != nil {
 			return nil, err
 		}
+		decodeBinaryResults(state)
 		states = append(states, state)
 	}
 	if err := cur.Err(); err != nil {

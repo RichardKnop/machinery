@@ -280,12 +280,14 @@ func getIntValue(theType string, value interface{}) (int64, error) {
 		return n.Int64()
 	}
 
-	n, ok := value.(int64)
-	if !ok {
+	switch n := value.(type) {
+	case int64:
+		return n, nil
+	case int32: // MongoDB stores small integers as 32-bit ones
+		return int64(n), nil
+	default:
 		return 0, typeConversionError(value, typesMap[theType].String())
 	}
-
-	return n, nil
 }
 
 func getUintValue(theType string, value interface{}) (uint64, error) {
@@ -312,6 +314,12 @@ func getUintValue(theType string, value interface{}) (uint64, error) {
 		n = value
 	case uint8:
 		n = uint64(value)
+	case int32, int64: // MongoDB has no unsigned integers
+		signed := reflect.ValueOf(value).Int()
+		if signed < 0 {
+			return 0, typeConversionError(value, typesMap[theType].String())
+		}
+		n = uint64(signed)
 	default:
 		return 0, typeConversionError(value, typesMap[theType].String())
 	}

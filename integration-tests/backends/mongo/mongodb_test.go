@@ -1,14 +1,19 @@
 package mongo_test
 
 import (
+	"math"
+	"reflect"
 	"testing"
+	"time"
 
 	"github.com/RichardKnop/machinery/integration-tests/internal/testenv"
 	"github.com/RichardKnop/machinery/v2/backends/iface"
 	"github.com/RichardKnop/machinery/v2/backends/mongo"
+	"github.com/RichardKnop/machinery/v2/backends/result"
 	"github.com/RichardKnop/machinery/v2/config"
 	"github.com/RichardKnop/machinery/v2/tasks"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 var (
@@ -211,5 +216,41 @@ func TestGroupStates(t *testing.T) {
 	assert.NoError(t, err)
 	for i, taskState := range taskStates {
 		assert.Equal(t, taskUUIDs[i], taskState.TaskUUID)
+	}
+}
+
+func TestResultTypes(t *testing.T) {
+	backend, err := newBackend(t)
+	require.NoError(t, err)
+
+	for _, value := range []interface{}{
+		true, "text",
+		int(-1), int8(-8), int16(-16), int32(-32), int64(math.MinInt64),
+		uint(1), uint8(8), uint16(16), uint32(math.MaxUint32), uint64(math.MaxInt64),
+		float32(0.5), float64(0.25),
+		[]bool{true, false}, []string{"a", "b"},
+		[]int{-1, 1}, []int8{-8, 8}, []int16{-16, 16}, []int32{-32, 32}, []int64{math.MinInt64, 64},
+		[]uint{1}, []byte{0, 1, 255}, []byte{}, []uint16{16}, []uint32{math.MaxUint32}, []uint64{math.MaxInt64},
+		[]float32{0.5}, []float64{0.25},
+	} {
+		typeName := reflect.TypeOf(value).String()
+		t.Run(typeName, func(t *testing.T) {
+			signature := &tasks.Signature{UUID: taskUUIDs[0]}
+			require.NoError(t, backend.SetStateSuccess(signature, []*tasks.TaskResult{{Type: typeName, Value: value}}))
+
+			values, err := result.NewAsyncResult(signature, backend).Get(time.Millisecond)
+			if assert.NoError(t, err) && assert.Len(t, values, 1) {
+				assert.Equal(t, value, values[0].Interface())
+			}
+
+			// Results of groups are read separately
+			states, err := backend.GroupTaskStates(groupUUID, len(taskUUIDs))
+			if assert.NoError(t, err) && assert.Len(t, states, 1) {
+				values, err = tasks.ReflectTaskResults(states[0].Results)
+				if assert.NoError(t, err) && assert.Len(t, values, 1) {
+					assert.Equal(t, value, values[0].Interface())
+				}
+			}
+		})
 	}
 }

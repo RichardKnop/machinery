@@ -247,3 +247,28 @@ func TestReflectValue(t *testing.T) {
 		})
 	}
 }
+
+// The MongoDB backend returns these types
+func TestReflectValueOfOtherIntegers(t *testing.T) {
+	t.Parallel()
+
+	for _, value := range []interface{}{int32(5), int64(5)} {
+		for typeName, expected := range map[string]interface{}{
+			"int": int(5), "int8": int8(5), "int64": int64(5),
+			"uint": uint(5), "uint8": uint8(5), "uint64": uint64(5),
+		} {
+			result, err := tasks.ReflectValue(typeName, value)
+			if err != nil {
+				t.Errorf("%T as %s: %s", value, typeName, err)
+			} else if result.Interface() != expected {
+				t.Errorf("%T as %s is %v, want %v", value, typeName, result, expected)
+			}
+		}
+	}
+
+	for _, value := range []interface{}{int32(-5), int64(-5)} {
+		if _, err := tasks.ReflectValue("uint", value); err == nil {
+			t.Errorf("%T is negative, but there is no error", value)
+		}
+	}
+}
