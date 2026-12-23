@@ -1158,7 +1158,16 @@ if err != nil {
 
 ### Upgrading
 
+#### From v2.2.0
+
+* With Pub/Sub, upgrade workers before applications sending delayed tasks. Older workers ignore the `ETA` and would run them straight away. See [Delayed Tasks](#delayed-tasks) for limits.
+* Pub/Sub workers now respect their concurrency. Increase it if they relied on running more tasks.
+* The error handler of Redis workers is called when Redis is not available, which can cause new alerts.
+* Redis workers only receive a task once they can run it, so more tasks stay in the queue while they are busy. `SetPreConsumeHandler` now also works with the go-redis broker.
+
 #### From v2.1.0
+
+Read the section above too.
 
 * If you create the MongoDB or Pub/Sub client yourself, change the import to `go.mongodb.org/mongo-driver/v2` or `cloud.google.com/go/pubsub/v2`.
 * MongoDB 4.4 or newer is required.
@@ -1168,7 +1177,7 @@ if err != nil {
 
 #### From v2.0.16 or older
 
-Read the section above too.
+Read the sections above too.
 
 * Go 1.26 or newer is required, as security fixes of dependencies need it.
 * The AMQP result backend now uses durable queues, as recent versions of RabbitMQ reject transient ones by default. RabbitMQ does not allow the same queue to be declared both ways, so applications sharing results have to be upgraded together, ideally once all pending tasks have finished. This includes applications still using v1.
