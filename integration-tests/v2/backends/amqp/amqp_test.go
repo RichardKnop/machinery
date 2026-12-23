@@ -1,6 +1,7 @@
 package amqp_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -145,4 +146,48 @@ func TestPurgeState(t *testing.T) {
 	taskState, err = backend.GetState(signature.UUID)
 	assert.Nil(t, taskState)
 	assert.Error(t, err)
+}
+
+func TestGroupTaskStatesReadOnce(t *testing.T) {
+	const (
+		groupUUID = "testReadOnceGroupUUID"
+		taskCount = 3
+		readers   = 8
+	)
+
+	backend := amqp.New(newConfig(t))
+	require.NoError(t, backend.InitGroup(groupUUID, nil))
+	for i := 0; i < taskCount; i++ {
+		signature := &tasks.Signature{
+			UUID:           fmt.Sprintf("testReadOnceTaskUUID%d", i),
+			GroupUUID:      groupUUID,
+			GroupTaskCount: taskCount,
+		}
+		require.NoError(t, backend.SetStateSuccess(signature, nil))
+	}
+
+	results := make(chan error, readers)
+	for i := 0; i < readers; i++ {
+		go func() {
+			states, err := backend.GroupTaskStates(groupUUID, taskCount)
+			if err == nil && len(states) != taskCount {
+				err = fmt.Errorf("unexpected number of states: %d", len(states))
+			}
+			results <- err
+		}()
+	}
+
+	succeeded := 0
+	for i := 0; i < readers; i++ {
+		if err := <-results; err == nil {
+			succeeded++
+		} else {
+			assert.ErrorIs(t, err, amqp.ErrGroupStatesConsumed)
+		}
+	}
+	assert.Equal(t, 1, succeeded, "only one of them has to get the states")
+
+	// The queue is gone
+	_, err := backend.GroupTaskStates(groupUUID, taskCount)
+	assert.ErrorIs(t, err, amqp.ErrGroupStatesConsumed)
 }

@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/RichardKnop/machinery/v2/backends/iface"
 	"github.com/RichardKnop/machinery/v2/common"
@@ -27,6 +28,9 @@ import (
 	"github.com/RichardKnop/machinery/v2/tasks"
 	amqp "github.com/rabbitmq/amqp091-go"
 )
+
+// ErrGroupStatesConsumed is returned when states of tasks in a group were read by another worker
+var ErrGroupStatesConsumed = errors.New("group task states already consumed")
 
 // Backend represents an AMQP result backend
 type Backend struct {
@@ -62,7 +66,8 @@ func (b *Backend) GroupCompleted(groupUUID string, groupTaskCount int) (bool, er
 	return queueState.Messages == groupTaskCount, nil
 }
 
-// GroupTaskStates returns states of all tasks in the group
+// GroupTaskStates returns states of all tasks in the group. They can only be read once,
+// ErrGroupStatesConsumed is returned if they have been, or are being read by another worker.
 func (b *Backend) GroupTaskStates(groupUUID string, groupTaskCount int) ([]*tasks.TaskState, error) {
 	conn, channel, err := b.Open(b.GetConfig().ResultBackend, b.GetConfig().TLSConfig)
 	if err != nil {
@@ -72,11 +77,11 @@ func (b *Backend) GroupTaskStates(groupUUID string, groupTaskCount int) ([]*task
 
 	queueState, err := b.InspectQueue(channel, groupUUID)
 	if err != nil {
-		return nil, err
+		return nil, groupStatesError(err)
 	}
 
 	if queueState.Messages != groupTaskCount {
-		return nil, fmt.Errorf("Already consumed: %v", err)
+		return nil, ErrGroupStatesConsumed
 	}
 
 	deliveries, err := channel.Consume(
@@ -89,12 +94,15 @@ func (b *Backend) GroupTaskStates(groupUUID string, groupTaskCount int) ([]*task
 		nil,       // arguments
 	)
 	if err != nil {
-		return nil, fmt.Errorf("Queue consume error: %s", err)
+		return nil, groupStatesError(fmt.Errorf("Queue consume error: %w", err))
 	}
 
 	states := make([]*tasks.TaskState, groupTaskCount)
 	for i := 0; i < groupTaskCount; i++ {
-		d := <-deliveries
+		d, ok := <-deliveries
+		if !ok {
+			return nil, fmt.Errorf("Consumer closed after receiving %d of %d task states", i, groupTaskCount)
+		}
 
 		state := new(tasks.TaskState)
 		decoder := json.NewDecoder(bytes.NewReader([]byte(d.Body)))
@@ -110,6 +118,23 @@ func (b *Backend) GroupTaskStates(groupUUID string, groupTaskCount int) ([]*task
 	}
 
 	return states, nil
+}
+
+// groupStatesError returns ErrGroupStatesConsumed if the error is caused by another worker
+// reading the queue (consumers are exclusive), or having finished reading it (which deletes it)
+func groupStatesError(err error) error {
+	var amqpErr *amqp.Error
+	if !errors.As(err, &amqpErr) {
+		return err
+	}
+
+	// AccessRefused is also used for missing permissions, which must not be hidden
+	inUse := amqpErr.Code == amqp.AccessRefused && strings.Contains(amqpErr.Reason, "in exclusive use")
+	if inUse || amqpErr.Code == amqp.NotFound {
+		return ErrGroupStatesConsumed
+	}
+
+	return err
 }
 
 // TriggerChord flags chord as triggered in the backend storage to make sure
