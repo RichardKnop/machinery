@@ -105,7 +105,9 @@ The configuration is passed to the constructors of the broker, the result backen
 
 #### Brokers
 
-A broker delivers tasks to workers. These are available, in packages under `github.com/RichardKnop/machinery/v2/brokers`:
+A broker delivers tasks to workers. Only trusted applications should be able to send messages to the broker. Anyone who can do so can run all registered tasks, with any arguments. Set a password, and do not make the broker available to other networks.
+
+These brokers are available, in packages under `github.com/RichardKnop/machinery/v2/brokers`:
 
 ##### AMQP Broker
 
@@ -544,7 +546,7 @@ type Signature struct {
 
 `RetryCount` specifies how many times a failed task should be retried (defaults to 0). Retry attempts will be spaced out in time, after each failure another attempt will be scheduled further to the future.
 
-`RetryTimeout` specifies how long to wait before resending task to the queue for retry attempt. Default behaviour is to use fibonacci sequence to increase the timeout after each failed retry attempt.
+`RetryTimeout` specifies how long to wait before resending task to the queue for retry attempt. Default behaviour is to use fibonacci sequence to increase the timeout after each failed retry attempt, up to a year.
 
 `OnSuccess` defines tasks which will be called after the task has executed successfully. It is a slice of task signature structs.
 
