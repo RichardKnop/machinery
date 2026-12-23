@@ -130,3 +130,36 @@ func TestNewFromLargeYaml(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "last_setting", cnf.DefaultQueue)
 }
+
+func TestNewFromYamlErrors(t *testing.T) {
+	t.Parallel()
+
+	_, err := config.NewFromYaml(filepath.Join(t.TempDir(), "missing.yml"), false)
+	assert.ErrorIs(t, err, os.ErrNotExist)
+
+	for name, content := range map[string]string{
+		"not YAML":   "broker: [",
+		"wrong type": "results_expire_in: text",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			path := filepath.Join(t.TempDir(), "config.yml")
+			require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+			_, err := config.NewFromYaml(path, false)
+			assert.ErrorContains(t, err, "Unmarshal YAML error")
+		})
+	}
+}
+
+func TestNewFromYamlWithoutAMQP(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "config.yml")
+	require.NoError(t, os.WriteFile(path, []byte("broker: redis://localhost\n"), 0o600))
+	cnf, err := config.NewFromYaml(path, false)
+	require.NoError(t, err)
+	assert.Equal(t, "redis://localhost", cnf.Broker)
+	assert.Nil(t, cnf.AMQP)
+	assert.NotEmpty(t, cnf.DefaultQueue, "Defaults are used for missing settings")
+}
