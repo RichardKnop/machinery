@@ -1,11 +1,20 @@
 package machinery_test
 
 import (
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/RichardKnop/machinery/v2"
+	"github.com/RichardKnop/machinery/v2/config"
+	"github.com/RichardKnop/machinery/v2/tasks"
+
+	eagerbackend "github.com/RichardKnop/machinery/v2/backends/eager"
+	eagerbroker "github.com/RichardKnop/machinery/v2/brokers/eager"
+	eagerlock "github.com/RichardKnop/machinery/v2/locks/eager"
 )
 
 func TestRedactURL(t *testing.T) {
@@ -27,4 +36,54 @@ func TestPreConsumeHandler(t *testing.T) {
 
 func SamplePreConsumeHandler(w *machinery.Worker) bool {
 	return true
+}
+
+func TestRetryCount(t *testing.T) {
+	t.Parallel()
+
+	later := tasks.NewErrRetryTaskLater("failed", time.Millisecond)
+	other := errors.New("failed")
+
+	for name, tc := range map[string]struct {
+		retryCount   int
+		errs         []error // returned by each run, the last one is repeated
+		expectedRuns int
+		expected     string
+	}{
+		"no retries":                    {0, []error{other}, 1, tasks.StateFailure},
+		"limit":                         {3, []error{other}, 4, tasks.StateFailure},
+		"retry later, limit":            {3, []error{later}, 4, tasks.StateFailure},
+		"retry later, limit of 1":       {1, []error{later}, 2, tasks.StateFailure},
+		"retry later, without a limit":  {0, []error{later, later, later, later, later, nil}, 6, tasks.StateSuccess},
+		"retry later after other error": {1, []error{other, later}, 2, tasks.StateFailure},
+		"other error after retry later": {2, []error{later, other}, 3, tasks.StateFailure},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			// The eager broker runs retries straight away
+			broker := eagerbroker.New()
+			server := machinery.NewServer(&config.Config{}, broker, eagerbackend.New(), eagerlock.New())
+			broker.(eagerbroker.Mode).AssignWorker(server.NewWorker("worker", 1))
+
+			runs := 0
+			require.NoError(t, server.RegisterTask("task", func() error {
+				err := tc.errs[min(runs, len(tc.errs)-1)]
+				runs++
+				if runs > 20 {
+					return nil // stop retrying forever
+				}
+				return err
+			}))
+
+			signature := &tasks.Signature{UUID: "task", Name: "task", RetryCount: tc.retryCount}
+			_, err := server.SendTask(signature)
+			require.NoError(t, err)
+
+			assert.Equal(t, tc.expectedRuns, runs)
+			state, err := server.GetBackend().GetState("task")
+			require.NoError(t, err)
+			assert.Equal(t, tc.expected, state.State)
+		})
+	}
 }
