@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync"
 	"time"
 
 	"cloud.google.com/go/pubsub"
@@ -23,12 +24,12 @@ type Broker struct {
 	subscriptionName string
 	MaxExtension     time.Duration
 
-	stopDone chan struct{}
+	consumingMu sync.RWMutex // read locked while consuming, there can be several workers
 }
 
 // New creates new Broker instance
 func New(cnf *config.Config, projectID, subscriptionName string) (iface.Broker, error) {
-	b := &Broker{Broker: common.NewBroker(cnf), stopDone: make(chan struct{})}
+	b := &Broker{Broker: common.NewBroker(cnf)}
 	b.subscriptionName = subscriptionName
 
 	ctx := context.Background()
@@ -83,6 +84,16 @@ func New(cnf *config.Config, projectID, subscriptionName string) (iface.Broker, 
 
 // StartConsuming enters a loop and waits for incoming messages
 func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcessor iface.TaskProcessor) (bool, error) {
+	b.consumingMu.RLock()
+	defer b.consumingMu.RUnlock()
+
+	select {
+	case <-b.GetStopChan():
+		// Stopped before starting
+		return b.GetRetry(), nil
+	default:
+	}
+
 	b.Broker.StartConsuming(consumerTag, concurrency, taskProcessor)
 
 	sub := b.service.Subscription(b.subscriptionName)
@@ -112,8 +123,6 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 		continue
 	}
 
-	close(b.stopDone)
-
 	return b.GetRetry(), nil
 }
 
@@ -121,8 +130,9 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 func (b *Broker) StopConsuming() {
 	b.Broker.StopConsuming()
 
-	// Waiting for any tasks being processed to finish
-	<-b.stopDone
+	// Waiting for consuming to have stopped, which waits for tasks being processed
+	b.consumingMu.Lock()
+	defer b.consumingMu.Unlock()
 }
 
 // Publish places a new message on the default queue or the queue pointed to

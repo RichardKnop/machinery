@@ -128,7 +128,8 @@ func (worker *Worker) CustomQueue() string {
 	return worker.Queue
 }
 
-// Quit tears down the running worker process
+// Quit tears down the running worker process. It stops the broker, so all workers of the same
+// server are stopped too. Use a server for each worker to stop them separately.
 func (worker *Worker) Quit() {
 	worker.server.GetBroker().StopConsuming()
 }
