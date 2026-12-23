@@ -68,7 +68,7 @@ func NewWithSignature(taskFunc interface{}, signature *Signature) (*Task, error)
 	}
 
 	if err := task.ReflectArgs(args); err != nil {
-		return nil, fmt.Errorf("Reflect task args error: %s", err)
+		return nil, fmt.Errorf("Reflect task args error: %w", err)
 	}
 
 	return task, nil
@@ -91,7 +91,7 @@ func New(taskFunc interface{}, args []Arg) (*Task, error) {
 	}
 
 	if err := task.ReflectArgs(args); err != nil {
-		return nil, fmt.Errorf("Reflect task args error: %s", err)
+		return nil, fmt.Errorf("Reflect task args error: %w", err)
 	}
 
 	return task, nil

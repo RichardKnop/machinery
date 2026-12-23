@@ -245,7 +245,7 @@ func (b *BrokerGR) Publish(ctx context.Context, signature *tasks.Signature) erro
 
 	msg, err := json.Marshal(signature)
 	if err != nil {
-		return fmt.Errorf("JSON marshal error: %s", err)
+		return fmt.Errorf("JSON marshal error: %w", err)
 	}
 
 	// Check the ETA signature field, if it is set and it is in the future,

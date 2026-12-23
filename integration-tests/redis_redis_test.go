@@ -157,7 +157,7 @@ func TestRedisRedisWorkerPreConsumeHandler(t *testing.T) {
 	})
 
 	worker.LaunchAsync(errorsChan)
-	if err != <-errorsChan {
+	if !errors.Is(<-errorsChan, err) {
 		t.Error("PreConsumeHandler was not invoked")
 	}
 }

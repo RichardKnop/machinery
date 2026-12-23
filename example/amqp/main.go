@@ -283,12 +283,12 @@ func send() error {
 
 	asyncResult, err := server.SendTaskWithContext(ctx, &addTask0)
 	if err != nil {
-		return fmt.Errorf("Could not send task: %s", err.Error())
+		return fmt.Errorf("Could not send task: %w", err)
 	}
 
 	results, err := asyncResult.Get(time.Millisecond * 5)
 	if err != nil {
-		return fmt.Errorf("Getting task result failed with error: %s", err.Error())
+		return fmt.Errorf("Getting task result failed with error: %w", err)
 	}
 	slog.Info("1 + 1", "result", tasks.HumanReadableResults(results))
 
@@ -297,45 +297,45 @@ func send() error {
 	 */
 	asyncResult, err = server.SendTaskWithContext(ctx, &sumIntsTask)
 	if err != nil {
-		return fmt.Errorf("Could not send task: %s", err.Error())
+		return fmt.Errorf("Could not send task: %w", err)
 	}
 
 	results, err = asyncResult.Get(time.Millisecond * 5)
 	if err != nil {
-		return fmt.Errorf("Getting task result failed with error: %s", err.Error())
+		return fmt.Errorf("Getting task result failed with error: %w", err)
 	}
 	slog.Info("sum([1, 2])", "result", tasks.HumanReadableResults(results))
 
 	asyncResult, err = server.SendTaskWithContext(ctx, &sumFloatsTask)
 	if err != nil {
-		return fmt.Errorf("Could not send task: %s", err.Error())
+		return fmt.Errorf("Could not send task: %w", err)
 	}
 
 	results, err = asyncResult.Get(time.Millisecond * 5)
 	if err != nil {
-		return fmt.Errorf("Getting task result failed with error: %s", err.Error())
+		return fmt.Errorf("Getting task result failed with error: %w", err)
 	}
 	slog.Info("sum([1.5, 2.7])", "result", tasks.HumanReadableResults(results))
 
 	asyncResult, err = server.SendTaskWithContext(ctx, &concatTask)
 	if err != nil {
-		return fmt.Errorf("Could not send task: %s", err.Error())
+		return fmt.Errorf("Could not send task: %w", err)
 	}
 
 	results, err = asyncResult.Get(time.Millisecond * 5)
 	if err != nil {
-		return fmt.Errorf("Getting task result failed with error: %s", err.Error())
+		return fmt.Errorf("Getting task result failed with error: %w", err)
 	}
 	slog.Info("concat([\"foo\", \"bar\"])", "result", tasks.HumanReadableResults(results))
 
 	asyncResult, err = server.SendTaskWithContext(ctx, &splitTask)
 	if err != nil {
-		return fmt.Errorf("Could not send task: %s", err.Error())
+		return fmt.Errorf("Could not send task: %w", err)
 	}
 
 	results, err = asyncResult.Get(time.Millisecond * 5)
 	if err != nil {
-		return fmt.Errorf("Getting task result failed with error: %s", err.Error())
+		return fmt.Errorf("Getting task result failed with error: %w", err)
 	}
 	slog.Info("split([\"foo\"])", "result", tasks.HumanReadableResults(results))
 
@@ -349,18 +349,18 @@ func send() error {
 
 	group, err := tasks.NewGroup(&addTask0, &addTask1, &addTask2)
 	if err != nil {
-		return fmt.Errorf("Error creating group: %s", err.Error())
+		return fmt.Errorf("Error creating group: %w", err)
 	}
 
 	asyncResults, err := server.SendGroupWithContext(ctx, group, 10)
 	if err != nil {
-		return fmt.Errorf("Could not send group: %s", err.Error())
+		return fmt.Errorf("Could not send group: %w", err)
 	}
 
 	for _, asyncResult := range asyncResults {
 		results, err = asyncResult.Get(time.Millisecond * 5)
 		if err != nil {
-			return fmt.Errorf("Getting task result failed with error: %s", err.Error())
+			return fmt.Errorf("Getting task result failed with error: %w", err)
 		}
 		slog.Info("Group task finished",
 			"a", asyncResult.Signature.Args[0].Value,
@@ -375,22 +375,22 @@ func send() error {
 
 	group, err = tasks.NewGroup(&addTask0, &addTask1, &addTask2)
 	if err != nil {
-		return fmt.Errorf("Error creating group: %s", err.Error())
+		return fmt.Errorf("Error creating group: %w", err)
 	}
 
 	chord, err := tasks.NewChord(group, &multiplyTask1)
 	if err != nil {
-		return fmt.Errorf("Error creating chord: %s", err)
+		return fmt.Errorf("Error creating chord: %w", err)
 	}
 
 	chordAsyncResult, err := server.SendChordWithContext(ctx, chord, 10)
 	if err != nil {
-		return fmt.Errorf("Could not send chord: %s", err.Error())
+		return fmt.Errorf("Could not send chord: %w", err)
 	}
 
 	results, err = chordAsyncResult.Get(time.Millisecond * 5)
 	if err != nil {
-		return fmt.Errorf("Getting chord result failed with error: %s", err.Error())
+		return fmt.Errorf("Getting chord result failed with error: %w", err)
 	}
 	slog.Info("(1 + 1) * (2 + 2) * (5 + 6)", "result", tasks.HumanReadableResults(results))
 
@@ -400,17 +400,17 @@ func send() error {
 
 	chain, err := tasks.NewChain(&addTask0, &addTask1, &addTask2, &multiplyTask0)
 	if err != nil {
-		return fmt.Errorf("Error creating chain: %s", err)
+		return fmt.Errorf("Error creating chain: %w", err)
 	}
 
 	chainAsyncResult, err := server.SendChainWithContext(ctx, chain)
 	if err != nil {
-		return fmt.Errorf("Could not send chain: %s", err.Error())
+		return fmt.Errorf("Could not send chain: %w", err)
 	}
 
 	results, err = chainAsyncResult.Get(time.Millisecond * 5)
 	if err != nil {
-		return fmt.Errorf("Getting chain result failed with error: %s", err.Error())
+		return fmt.Errorf("Getting chain result failed with error: %w", err)
 	}
 	slog.Info("(((1 + 1) + (2 + 2)) + (5 + 6)) * 4", "result", tasks.HumanReadableResults(results))
 
@@ -418,7 +418,7 @@ func send() error {
 	initTasks()
 	asyncResult, err = server.SendTaskWithContext(ctx, &panicTask)
 	if err != nil {
-		return fmt.Errorf("Could not send task: %s", err.Error())
+		return fmt.Errorf("Could not send task: %w", err)
 	}
 
 	_, err = asyncResult.Get(time.Millisecond * 5)
@@ -431,12 +431,12 @@ func send() error {
 	initTasks()
 	asyncResult, err = server.SendTaskWithContext(ctx, &longRunningTask)
 	if err != nil {
-		return fmt.Errorf("Could not send task: %s", err.Error())
+		return fmt.Errorf("Could not send task: %w", err)
 	}
 
 	results, err = asyncResult.Get(time.Millisecond * 5)
 	if err != nil {
-		return fmt.Errorf("Getting long running task result failed with error: %s", err.Error())
+		return fmt.Errorf("Getting long running task result failed with error: %w", err)
 	}
 	slog.Info("Long running task returned", "result", tasks.HumanReadableResults(results))
 

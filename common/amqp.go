@@ -48,7 +48,7 @@ func (ac *AMQPConnector) Connect(urls string, urlSeparator string, tlsConfig *tl
 			false,               // noWait
 			exchangeDeclareArgs, // arguments
 		); err != nil {
-			return conn, channel, amqp.Queue{}, nil, nil, fmt.Errorf("Exchange declare error: %s", err)
+			return conn, channel, amqp.Queue{}, nil, nil, fmt.Errorf("Exchange declare error: %w", err)
 		}
 	}
 
@@ -64,7 +64,7 @@ func (ac *AMQPConnector) Connect(urls string, urlSeparator string, tlsConfig *tl
 			queueDeclareArgs, // arguments
 		)
 		if err != nil {
-			return conn, channel, amqp.Queue{}, nil, nil, fmt.Errorf("Queue declare error: %s", err)
+			return conn, channel, amqp.Queue{}, nil, nil, fmt.Errorf("Queue declare error: %w", err)
 		}
 
 		// Bind the queue
@@ -75,13 +75,13 @@ func (ac *AMQPConnector) Connect(urls string, urlSeparator string, tlsConfig *tl
 			false,            // noWait
 			queueBindingArgs, // arguments
 		); err != nil {
-			return conn, channel, queue, nil, nil, fmt.Errorf("Queue bind error: %s", err)
+			return conn, channel, queue, nil, nil, fmt.Errorf("Queue bind error: %w", err)
 		}
 	}
 
 	// Enable publish confirmations
 	if err = channel.Confirm(false); err != nil {
-		return conn, channel, queue, nil, nil, fmt.Errorf("Channel could not be put into confirm mode: %s", err)
+		return conn, channel, queue, nil, nil, fmt.Errorf("Channel could not be put into confirm mode: %w", err)
 	}
 
 	return conn, channel, queue, channel.NotifyPublish(make(chan amqp.Confirmation, 1)), conn.NotifyClose(make(chan *amqp.Error, 1)), nil
@@ -124,13 +124,13 @@ func (ac *AMQPConnector) Open(url string, tlsConfig *tls.Config) (*amqp.Connecti
 	// and will dial a plain connection when it encounters an amqp:// scheme.
 	conn, err := amqp.DialTLS(url, tlsConfig)
 	if err != nil {
-		return nil, nil, fmt.Errorf("Dial error: %s", err)
+		return nil, nil, fmt.Errorf("Dial error: %w", err)
 	}
 
 	// Open a channel
 	channel, err := conn.Channel()
 	if err != nil {
-		return nil, nil, fmt.Errorf("Open channel error: %s", err)
+		return nil, nil, fmt.Errorf("Open channel error: %w", err)
 	}
 
 	return conn, channel, nil
@@ -140,13 +140,13 @@ func (ac *AMQPConnector) Open(url string, tlsConfig *tls.Config) (*amqp.Connecti
 func (ac *AMQPConnector) Close(channel *amqp.Channel, conn *amqp.Connection) error {
 	if channel != nil {
 		if err := channel.Close(); err != nil {
-			return fmt.Errorf("Close channel error: %s", err)
+			return fmt.Errorf("Close channel error: %w", err)
 		}
 	}
 
 	if conn != nil {
 		if err := conn.Close(); err != nil {
-			return fmt.Errorf("Close connection error: %s", err)
+			return fmt.Errorf("Close connection error: %w", err)
 		}
 	}
 

@@ -65,10 +65,10 @@ func fromFile(cnfPath string) (*Config, error) {
 	}
 
 	if err := yaml.Unmarshal(data, cnf); err != nil {
-		return nil, fmt.Errorf("Unmarshal YAML error: %s", err)
+		return nil, fmt.Errorf("Unmarshal YAML error: %w", err)
 	}
 	if err := yaml.Unmarshal(data, loadedCnf); err != nil {
-		return nil, fmt.Errorf("Unmarshal YAML error: %s", err)
+		return nil, fmt.Errorf("Unmarshal YAML error: %w", err)
 	}
 	if loadedCnf.AMQP == nil {
 		cnf.AMQP = nil

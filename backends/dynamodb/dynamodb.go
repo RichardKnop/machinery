@@ -261,7 +261,7 @@ func (b *Backend) batchFetchTaskStates(taskUUIDs []string) ([]*tasks.TaskState, 
 
 	result, err := b.client.BatchGetItem(context.TODO(), input)
 	if err != nil {
-		return nil, nil, fmt.Errorf("BatchGetItem failed. Error: [%s]", err)
+		return nil, nil, fmt.Errorf("BatchGetItem failed. Error: [%w]", err)
 	}
 
 	fetchedKeys, ok := result.Responses[tableName]
@@ -271,7 +271,7 @@ func (b *Backend) batchFetchTaskStates(taskUUIDs []string) ([]*tasks.TaskState, 
 
 	states := []*tasks.TaskState{}
 	if err := attributevalue.UnmarshalListOfMaps(fetchedKeys, &states); err != nil {
-		return nil, nil, fmt.Errorf("Got error when unmarshal map. Error: %v", err)
+		return nil, nil, fmt.Errorf("Got error when unmarshal map. Error: %w", err)
 	}
 
 	for _, state := range states {
@@ -283,7 +283,7 @@ func (b *Backend) batchFetchTaskStates(taskUUIDs []string) ([]*tasks.TaskState, 
 	if _, ok = result.UnprocessedKeys[tableName]; ok {
 		unfetchedKeys, err = getUnfetchedKeys(result.UnprocessedKeys[tableName])
 		if err != nil {
-			return nil, nil, fmt.Errorf("unable to fetch some keys: [%+v]. Error: [%s]", result.UnprocessedKeys, err)
+			return nil, nil, fmt.Errorf("unable to fetch some keys: [%+v]. Error: [%w]", result.UnprocessedKeys, err)
 		}
 	}
 
@@ -591,7 +591,7 @@ func getUnfetchedKeys(unprocessed types.KeysAndAttributes) ([]string, error) {
 	states := []*tasks.TaskState{}
 	var taskIDs []string
 	if err := attributevalue.UnmarshalListOfMaps(unprocessed.Keys, &states); err != nil {
-		return nil, fmt.Errorf("Got error when unmarshal map. Error: %v", err)
+		return nil, fmt.Errorf("Got error when unmarshal map. Error: %w", err)
 	}
 	for _, s := range states {
 		taskIDs = append(taskIDs, s.TaskUUID)
