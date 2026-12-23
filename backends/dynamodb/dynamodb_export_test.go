@@ -103,16 +103,17 @@ func (t *TestDynamoDBClient) GetItem(ctx context.Context, input *dynamodb.GetIte
 				},
 			}
 		} else {
-			if input.Key["TaskUUID"].(*types.AttributeValueMemberS).Value == "testTaskUUID1" {
+			switch input.Key["TaskUUID"].(*types.AttributeValueMemberS).Value {
+			case "testTaskUUID1":
 				output = &dynamodb.GetItemOutput{
 					Item: TestTask1,
 				}
-			} else if input.Key["TaskUUID"].(*types.AttributeValueMemberS).Value == "testTaskUUID2" {
+			case "testTaskUUID2":
 				output = &dynamodb.GetItemOutput{
 					Item: TestTask2,
 				}
 
-			} else if input.Key["TaskUUID"].(*types.AttributeValueMemberS).Value == "testTaskUUID3" {
+			case "testTaskUUID3":
 				output = &dynamodb.GetItemOutput{
 					Item: TestTask3,
 				}

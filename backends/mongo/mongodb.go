@@ -27,6 +27,8 @@ type Backend struct {
 	tc     *mongo.Collection
 	gmc    *mongo.Collection
 	once   sync.Once
+	// Set if connecting failed, for example because of an invalid URL
+	connectErr error
 }
 
 // New creates Backend instance
@@ -46,7 +48,12 @@ func (b *Backend) InitGroup(groupUUID string, taskUUIDs []string) error {
 		TaskUUIDs: taskUUIDs,
 		CreatedAt: time.Now().UTC(),
 	}
-	_, err := b.groupMetasCollection().InsertOne(context.Background(), groupMeta)
+	collection, err := b.groupMetasCollection()
+	if err != nil {
+		return err
+	}
+
+	_, err = collection.InsertOne(context.Background(), groupMeta)
 	return err
 }
 
@@ -97,7 +104,12 @@ func (b *Backend) TriggerChord(groupUUID string) (bool, error) {
 		},
 	}
 
-	_, err := b.groupMetasCollection().UpdateOne(context.Background(), query, change, options.Update())
+	collection, err := b.groupMetasCollection()
+	if err != nil {
+		return false, err
+	}
+
+	_, err = collection.UpdateOne(context.Background(), query, change, options.Update())
 
 	if err != nil {
 		if err == mongo.ErrNoDocuments {
@@ -141,9 +153,9 @@ func (b *Backend) SetStateRetry(signature *tasks.Signature) error {
 func (b *Backend) SetStateSuccess(signature *tasks.Signature, results []*tasks.TaskResult) error {
 	decodedResults := b.decodeResults(results)
 	update := bson.M{
-		"state":   tasks.StateSuccess,
-		"results": decodedResults,
-		"delete_at":     time.Now().Add(time.Duration(b.GetConfig().ResultsExpireIn) * time.Second),
+		"state":     tasks.StateSuccess,
+		"results":   decodedResults,
+		"delete_at": time.Now().Add(time.Duration(b.GetConfig().ResultsExpireIn) * time.Second),
 	}
 	return b.updateState(signature, update)
 }
@@ -173,9 +185,9 @@ func (b *Backend) decodeResults(results []*tasks.TaskResult) []*tasks.TaskResult
 // SetStateFailure updates task state to FAILURE
 func (b *Backend) SetStateFailure(signature *tasks.Signature, err string) error {
 	update := bson.M{
-		"state": tasks.StateFailure,
-		"error": err,
-		"delete_at":   time.Now().Add(time.Duration(b.GetConfig().ResultsExpireIn) * time.Second),
+		"state":     tasks.StateFailure,
+		"error":     err,
+		"delete_at": time.Now().Add(time.Duration(b.GetConfig().ResultsExpireIn) * time.Second),
 	}
 	return b.updateState(signature, update)
 }
@@ -183,7 +195,12 @@ func (b *Backend) SetStateFailure(signature *tasks.Signature, err string) error 
 // GetState returns the latest task state
 func (b *Backend) GetState(taskUUID string) (*tasks.TaskState, error) {
 	state := &tasks.TaskState{}
-	err := b.tasksCollection().FindOne(context.Background(), bson.M{"_id": taskUUID}).Decode(state)
+	collection, err := b.tasksCollection()
+	if err != nil {
+		return nil, err
+	}
+
+	err = collection.FindOne(context.Background(), bson.M{"_id": taskUUID}).Decode(state)
 
 	if err != nil {
 		return nil, err
@@ -193,37 +210,23 @@ func (b *Backend) GetState(taskUUID string) (*tasks.TaskState, error) {
 
 // PurgeState deletes stored task state
 func (b *Backend) PurgeState(taskUUID string) error {
-	_, err := b.tasksCollection().DeleteOne(context.Background(), bson.M{"_id": taskUUID})
+	collection, err := b.tasksCollection()
+	if err != nil {
+		return err
+	}
+
+	_, err = collection.DeleteOne(context.Background(), bson.M{"_id": taskUUID})
 	return err
 }
 
 // PurgeGroupMeta deletes stored group meta data
 func (b *Backend) PurgeGroupMeta(groupUUID string) error {
-	_, err := b.groupMetasCollection().DeleteOne(context.Background(), bson.M{"_id": groupUUID})
-	return err
-}
-
-// lockGroupMeta acquires lock on groupUUID document
-func (b *Backend) lockGroupMeta(groupUUID string) error {
-	query := bson.M{
-		"_id":  groupUUID,
-		"lock": false,
-	}
-	change := bson.M{
-		"$set": bson.M{
-			"lock": true,
-		},
+	collection, err := b.groupMetasCollection()
+	if err != nil {
+		return err
 	}
 
-	_, err := b.groupMetasCollection().UpdateOne(context.Background(), query, change, options.Update().SetUpsert(true))
-
-	return err
-}
-
-// unlockGroupMeta releases lock on groupUUID document
-func (b *Backend) unlockGroupMeta(groupUUID string) error {
-	update := bson.M{"$set": bson.M{"lock": false}}
-	_, err := b.groupMetasCollection().UpdateOne(context.Background(), bson.M{"_id": groupUUID}, update, options.Update())
+	_, err = collection.DeleteOne(context.Background(), bson.M{"_id": groupUUID})
 	return err
 }
 
@@ -232,7 +235,12 @@ func (b *Backend) getGroupMeta(groupUUID string) (*tasks.GroupMeta, error) {
 	groupMeta := &tasks.GroupMeta{}
 	query := bson.M{"_id": groupUUID}
 
-	err := b.groupMetasCollection().FindOne(context.Background(), query).Decode(groupMeta)
+	collection, err := b.groupMetasCollection()
+	if err != nil {
+		return nil, err
+	}
+
+	err = collection.FindOne(context.Background(), query).Decode(groupMeta)
 	if err != nil {
 		return nil, err
 	}
@@ -242,7 +250,12 @@ func (b *Backend) getGroupMeta(groupUUID string) (*tasks.GroupMeta, error) {
 // getStates returns multiple task states
 func (b *Backend) getStates(taskUUIDs ...string) ([]*tasks.TaskState, error) {
 	states := make([]*tasks.TaskState, 0, len(taskUUIDs))
-	cur, err := b.tasksCollection().Find(context.Background(), bson.M{"_id": bson.M{"$in": taskUUIDs}})
+	collection, err := b.tasksCollection()
+	if err != nil {
+		return nil, err
+	}
+
+	cur, err := collection.Find(context.Background(), bson.M{"_id": bson.M{"$in": taskUUIDs}})
 	if err != nil {
 		return nil, err
 	}
@@ -255,7 +268,7 @@ func (b *Backend) getStates(taskUUIDs ...string) ([]*tasks.TaskState, error) {
 		}
 		states = append(states, state)
 	}
-	if cur.Err() != nil {
+	if err := cur.Err(); err != nil {
 		return nil, err
 	}
 	return states, nil
@@ -264,24 +277,29 @@ func (b *Backend) getStates(taskUUIDs ...string) ([]*tasks.TaskState, error) {
 // updateState saves current task state
 func (b *Backend) updateState(signature *tasks.Signature, update bson.M) error {
 	update = bson.M{"$set": update}
-	_, err := b.tasksCollection().UpdateOne(context.Background(), bson.M{"_id": signature.UUID}, update, options.Update().SetUpsert(true))
+	collection, err := b.tasksCollection()
+	if err != nil {
+		return err
+	}
+
+	_, err = collection.UpdateOne(context.Background(), bson.M{"_id": signature.UUID}, update, options.Update().SetUpsert(true))
 	return err
 }
 
-func (b *Backend) tasksCollection() *mongo.Collection {
+func (b *Backend) tasksCollection() (*mongo.Collection, error) {
 	b.once.Do(func() {
-		b.connect()
+		b.connectErr = b.connect()
 	})
 
-	return b.tc
+	return b.tc, b.connectErr
 }
 
-func (b *Backend) groupMetasCollection() *mongo.Collection {
+func (b *Backend) groupMetasCollection() (*mongo.Collection, error) {
 	b.once.Do(func() {
-		b.connect()
+		b.connectErr = b.connect()
 	})
 
-	return b.gmc
+	return b.gmc, b.connectErr
 }
 
 // connect creates the underlying mgo connection if it doesn't exist
@@ -302,9 +320,9 @@ func (b *Backend) connect() error {
 	b.tc = b.client.Database(database).Collection("tasks")
 	b.gmc = b.client.Database(database).Collection("group_metas")
 
-	err = b.createMongoIndexes(database)
-	if err != nil {
-		return err
+	// Results can still be stored without the index, but they do not expire
+	if err := b.createMongoIndexes(database); err != nil {
+		log.ERROR.Printf("Failed to create MongoDB indexes: %s", err)
 	}
 	return nil
 }
@@ -318,8 +336,8 @@ func (b *Backend) dial() (*mongo.Client, error) {
 	}
 
 	uri := b.GetConfig().ResultBackend
-	if strings.HasPrefix(uri, "mongodb://") == false &&
-		strings.HasPrefix(uri, "mongodb+srv://") == false {
+	if !strings.HasPrefix(uri, "mongodb://") &&
+		!strings.HasPrefix(uri, "mongodb+srv://") {
 		uri = fmt.Sprintf("mongodb://%s", uri)
 	}
 

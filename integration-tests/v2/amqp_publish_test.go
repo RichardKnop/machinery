@@ -54,7 +54,7 @@ func waitForMessages(t *testing.T, channel *amqp.Channel, queue string, expected
 
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		state, err := channel.QueueInspect(queue)
+		state, err := channel.QueueDeclarePassive(queue, true, false, false, false, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -84,7 +84,7 @@ func TestAmqpPublishBeforeWorkerStarts(t *testing.T) {
 	waitForMessages(t, channel, cnf.DefaultQueue, 1)
 
 	// Nothing would ever consume a queue named after the binding key
-	if _, err := channel.QueueInspect(cnf.AMQP.BindingKey); err == nil {
+	if _, err := channel.QueueDeclarePassive(cnf.AMQP.BindingKey, true, false, false, false, nil); err == nil {
 		t.Errorf("unexpected queue %s", cnf.AMQP.BindingKey)
 	}
 }

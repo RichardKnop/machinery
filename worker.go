@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/opentracing/opentracing-go"
-	
+
 	"github.com/RichardKnop/machinery/v2/backends/amqp"
 	"github.com/RichardKnop/machinery/v2/brokers/errs"
 	"github.com/RichardKnop/machinery/v2/log"
@@ -152,7 +152,9 @@ func (worker *Worker) Process(signature *tasks.Signature) error {
 	// if this failed, it means the task is malformed, probably has invalid
 	// signature, go directly to task failed without checking whether to retry
 	if err != nil {
-		worker.taskFailed(signature, err)
+		if failedErr := worker.taskFailed(signature, err); failedErr != nil {
+			log.ERROR.Printf("Failed to handle failure of task %s: %s", signature.UUID, failedErr)
+		}
 		return err
 	}
 
@@ -263,7 +265,7 @@ func (worker *Worker) taskSucceeded(signature *tasks.Signature, taskResults []*t
 	// Trigger success callbacks
 
 	for _, successTask := range signature.OnSuccess {
-		if signature.Immutable == false {
+		if !signature.Immutable {
 			// Pass results of the task to success callbacks
 			for _, taskResult := range taskResults {
 				successTask.Args = append(successTask.Args, tasks.Arg{
@@ -273,7 +275,9 @@ func (worker *Worker) taskSucceeded(signature *tasks.Signature, taskResults []*t
 			}
 		}
 
-		worker.server.SendTask(successTask)
+		if _, err := worker.server.SendTask(successTask); err != nil {
+			log.ERROR.Printf("Failed to send success callback %s of task %s: %s", successTask.Name, signature.UUID, err)
+		}
 	}
 
 	// If the task was not part of a group, just return
@@ -333,7 +337,11 @@ func (worker *Worker) taskSucceeded(signature *tasks.Signature, taskResults []*t
 
 	// Defer purging of group meta queue if we are using AMQP backend
 	if worker.hasAMQPBackend() {
-		defer worker.server.GetBackend().PurgeGroupMeta(signature.GroupUUID)
+		defer func() {
+			if err := worker.server.GetBackend().PurgeGroupMeta(signature.GroupUUID); err != nil {
+				log.WARNING.Printf("Failed to purge meta data of group %s: %s", signature.GroupUUID, err)
+			}
+		}()
 	}
 
 	// Append group tasks' return values to chord task if it's not immutable
@@ -342,7 +350,7 @@ func (worker *Worker) taskSucceeded(signature *tasks.Signature, taskResults []*t
 			return nil
 		}
 
-		if signature.ChordCallback.Immutable == false {
+		if !signature.ChordCallback.Immutable {
 			// Pass results of the task to the chord callback
 			for _, taskResult := range taskState.Results {
 				signature.ChordCallback.Args = append(signature.ChordCallback.Args, tasks.Arg{
@@ -383,7 +391,9 @@ func (worker *Worker) taskFailed(signature *tasks.Signature, taskErr error) erro
 			Value: taskErr.Error(),
 		}}, errorTask.Args...)
 		errorTask.Args = args
-		worker.server.SendTask(errorTask)
+		if _, err := worker.server.SendTask(errorTask); err != nil {
+			log.ERROR.Printf("Failed to send error callback %s of task %s: %s", errorTask.Name, signature.UUID, err)
+		}
 	}
 
 	if signature.StopTaskDeletionOnError {
@@ -405,27 +415,26 @@ func (worker *Worker) SetErrorHandler(handler func(err error)) {
 	worker.errorHandler = handler
 }
 
-//SetPreTaskHandler sets a custom handler func before a job is started
+// SetPreTaskHandler sets a custom handler func before a job is started
 func (worker *Worker) SetPreTaskHandler(handler func(*tasks.Signature)) {
 	worker.preTaskHandler = handler
 }
 
-//SetPostTaskHandler sets a custom handler for the end of a job
+// SetPostTaskHandler sets a custom handler for the end of a job
 func (worker *Worker) SetPostTaskHandler(handler func(*tasks.Signature)) {
 	worker.postTaskHandler = handler
 }
 
-//SetPreConsumeHandler sets a custom handler for the end of a job
+// SetPreConsumeHandler sets a custom handler for the end of a job
 func (worker *Worker) SetPreConsumeHandler(handler func(*Worker) bool) {
 	worker.preConsumeHandler = handler
 }
 
-//GetServer returns server
+// GetServer returns server
 func (worker *Worker) GetServer() *Server {
 	return worker.server
 }
 
-//
 func (worker *Worker) PreConsumeHandler() bool {
 	if worker.preConsumeHandler == nil {
 		return true

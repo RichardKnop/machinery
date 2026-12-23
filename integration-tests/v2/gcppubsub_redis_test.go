@@ -34,9 +34,7 @@ func createGCPPubSubTopicAndSubscription(cli *pubsub.Client, topicName, subscrip
 		}
 	}
 
-	var sub *pubsub.Subscription
-
-	sub = cli.Subscription(subscriptionName)
+	sub := cli.Subscription(subscriptionName)
 	subExists, err := sub.Exists(ctx)
 	if err != nil {
 		panic(err)

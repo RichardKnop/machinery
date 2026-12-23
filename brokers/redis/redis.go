@@ -192,7 +192,9 @@ func (b *Broker) StopConsuming() {
 	b.processingWG.Wait()
 
 	if b.pool != nil {
-		b.pool.Close()
+		if err := b.pool.Close(); err != nil {
+			log.WARNING.Printf("Failed to close the Redis pool: %s", err)
+		}
 	}
 }
 
@@ -409,9 +411,9 @@ func (b *Broker) nextDelayedTask(key string) (result []byte, err error) {
 		// https://redis.io/commands/discard
 		// https://redis.io/commands/unwatch
 		if err == redis.ErrNil {
-			conn.Do("UNWATCH")
+			_, _ = conn.Do("UNWATCH")
 		} else if err != nil {
-			conn.Do("DISCARD")
+			_, _ = conn.Do("DISCARD")
 		}
 	}()
 
@@ -495,5 +497,7 @@ func getQueue(config *config.Config, taskProcessor iface.TaskProcessor) string {
 func (b *Broker) requeueMessage(delivery []byte, taskProcessor iface.TaskProcessor) {
 	conn := b.open()
 	defer conn.Close()
-	conn.Do("RPUSH", getQueue(b.GetConfig(), taskProcessor), delivery)
+	if _, err := conn.Do("RPUSH", getQueue(b.GetConfig(), taskProcessor), delivery); err != nil {
+		log.ERROR.Printf("Failed to requeue a message, it is lost: %s. Error: %s", delivery, err)
+	}
 }

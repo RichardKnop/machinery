@@ -2,25 +2,26 @@ package amqp
 
 import (
 	"fmt"
+	"testing"
+	"time"
+
 	"github.com/RichardKnop/machinery/v2/brokers/iface"
 	"github.com/RichardKnop/machinery/v2/config"
 	"github.com/RichardKnop/machinery/v2/tasks"
 	amqp "github.com/rabbitmq/amqp091-go"
-	"testing"
-	"time"
 )
 
 type doNothingProcessor struct{}
 
-func (_ doNothingProcessor) Process(signature *tasks.Signature) error {
+func (doNothingProcessor) Process(signature *tasks.Signature) error {
 	return fmt.Errorf("failed")
 }
 
-func (_ doNothingProcessor) CustomQueue() string {
+func (doNothingProcessor) CustomQueue() string {
 	return "oops"
 }
 
-func (_ doNothingProcessor) PreConsumeHandler() bool {
+func (doNothingProcessor) PreConsumeHandler() bool {
 	return true
 }
 

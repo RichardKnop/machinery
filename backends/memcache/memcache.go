@@ -107,7 +107,11 @@ func (b *Backend) TriggerChord(groupUUID string) (bool, error) {
 	if err = b.lockGroupMeta(groupMeta); err != nil {
 		return false, err
 	}
-	defer b.unlockGroupMeta(groupMeta)
+	defer func() {
+		if err := b.unlockGroupMeta(groupMeta); err != nil {
+			log.ERROR.Printf("Failed to unlock group %s: %s", groupUUID, err)
+		}
+	}()
 
 	// Update the group meta data
 	groupMeta.ChordTriggered = true
