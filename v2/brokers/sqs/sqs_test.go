@@ -146,9 +146,10 @@ func TestPrivateFunc_consumeOneWithVisibilityHeartBeat(t *testing.T) {
 
 	server1 := machinery.NewServer(cfg, broker, eagerbck.New(), eagerlock.New())
 
-	// Long-running task by two times the visibility timeout.
+	// Long-running task by two times the visibility timeout. Heartbeats are sent every half
+	// of the timeout, finish between two of them so that their number is deterministic.
 	err := server1.RegisterTask("test-task", func(ctx context.Context) error {
-		time.Sleep(time.Duration(*cfg.SQS.VisibilityTimeout) * 2 * time.Second)
+		time.Sleep(time.Duration(*cfg.SQS.VisibilityTimeout) * 2250 * time.Millisecond)
 
 		return nil
 	})
