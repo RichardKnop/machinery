@@ -2,6 +2,8 @@ package gcppubsub_test
 
 import (
 	"context"
+	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,6 +28,13 @@ import (
 func newServer(t *testing.T) *machinery.Server {
 	t.Helper()
 
+	server, _ := newServerWithFake(t)
+	return server
+}
+
+func newServerWithFake(t *testing.T) (*machinery.Server, *pstest.Server) {
+	t.Helper()
+
 	fake := pstest.NewServer()
 	t.Cleanup(func() { fake.Close() })
 	conn, err := grpc.NewClient(fake.Addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
@@ -46,7 +55,7 @@ func newServer(t *testing.T) *machinery.Server {
 	cnf := &config.Config{DefaultQueue: "queue", NoUnixSignals: true, GCPPubSub: &config.GCPPubSubConfig{Client: client}}
 	broker, err := gcppubsub.New(cnf, "project", "subscription")
 	require.NoError(t, err)
-	return machinery.NewServer(cnf, broker, eagerbackend.New(), eagerlock.New())
+	return machinery.NewServer(cnf, broker, eagerbackend.New(), eagerlock.New()), fake
 }
 
 func TestQuitWaitsForTasksOfAllWorkers(t *testing.T) {
@@ -112,4 +121,42 @@ func TestTopicAndSubscriptionHaveToExist(t *testing.T) {
 	cnf.DefaultQueue = "missing"
 	_, err = gcppubsub.New(cnf, "project", "subscription")
 	assert.EqualError(t, err, "topic does not exist, instead got missing")
+}
+
+func TestInvalidMessages(t *testing.T) {
+	t.Parallel()
+
+	for name, data := range map[string]string{
+		"empty":          "",
+		"not JSON":       "invalid",
+		"invalid field":  `{"Name": "task", "RetryCount": "invalid"}`,
+		"not registered": `{"Name": "unknown"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			server, fake := newServerWithFake(t)
+			var runs atomic.Int32
+			require.NoError(t, server.RegisterTask("task", func() error {
+				runs.Add(1)
+				return nil
+			}))
+			worker := server.NewWorker("worker", 1)
+			stopped := make(chan error, 1)
+			worker.LaunchAsync(stopped)
+
+			// Messages without data need an attribute
+			id := fake.Publish("projects/project/topics/queue", []byte(data), map[string]string{"key": "value"})
+			assert.Eventually(t, func() bool {
+				// Rejecting a message sets its deadline to 0
+				return slices.ContainsFunc(fake.Message(id).Modacks, func(m pstest.Modack) bool { return m.AckDeadline == 0 })
+			}, 10*time.Second, 10*time.Millisecond, "The message was not rejected")
+			worker.Quit()
+			worker.Quit()
+			assert.NoError(t, <-stopped)
+
+			assert.Zero(t, fake.Message(id).Acks)
+			assert.Zero(t, runs.Load(), "The task was run")
+		})
+	}
 }
