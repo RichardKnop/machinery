@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/RichardKnop/machinery/v2/utils"
+	"github.com/RichardKnop/machinery/v2/internal/utils"
 
 	"github.com/google/uuid"
 )
