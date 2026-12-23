@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"runtime"
 	"strconv"
@@ -222,7 +223,7 @@ func (b *BrokerGR) StopConsuming() {
 	// Wait for currently processing tasks to finish as well.
 	b.processingWG.Wait()
 
-	if err := b.rclient.Close(); err != nil {
+	if err := b.rclient.Close(); err != nil && !errors.Is(err, redis.ErrClosed) {
 		log.WARNING.Printf("Failed to close the Redis client: %s", err)
 	}
 }

@@ -26,6 +26,7 @@ type Broker struct {
 	retryOnce           sync.Once
 	retryStopChan       chan int
 	stopChan            chan int
+	stopOnce            sync.Once
 }
 
 // NewBroker creates new Broker instance
@@ -104,7 +105,8 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 	})
 }
 
-// StopConsuming is a common part of StopConsuming
+// StopConsuming is a common part of StopConsuming. It can be called more than once, as several
+// workers can use the same broker.
 func (b *Broker) StopConsuming() {
 	// Do not retry from now on
 	b.stopped.Store(true)
@@ -115,8 +117,10 @@ func (b *Broker) StopConsuming() {
 	default:
 	}
 	// Notifying the stop channel stops consuming of messages
-	close(b.stopChan)
-	log.WARNING.Print("Stop channel")
+	b.stopOnce.Do(func() {
+		close(b.stopChan)
+		log.WARNING.Print("Stop channel")
+	})
 }
 
 // GetRegisteredTaskNames returns registered tasks names
