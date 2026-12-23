@@ -15,6 +15,7 @@ import (
 	sqsiface "github.com/RichardKnop/machinery/v2/brokers/iface/sqs"
 	"github.com/RichardKnop/machinery/v2/common"
 	"github.com/RichardKnop/machinery/v2/config"
+	"github.com/RichardKnop/machinery/v2/internal/pool"
 	"github.com/RichardKnop/machinery/v2/log"
 	"github.com/RichardKnop/machinery/v2/tasks"
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -32,7 +33,8 @@ const (
 type Broker struct {
 	common.Broker
 	processingWG sync.WaitGroup // use wait group to make sure task processing completes on interrupt signal
-	consumingMu  sync.RWMutex   // read locked while consuming, there can be several workers
+	pools        pool.Pools
+	consumingMu  sync.RWMutex // read locked while consuming, there can be several workers
 	service      sqsiface.API
 }
 
@@ -71,12 +73,7 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 	qURL := b.getQueueURL(taskProcessor)
 
 	deliveries := make(chan *sqs.ReceiveMessageOutput, concurrency)
-	pool := make(chan struct{}, concurrency)
-
-	// initialize worker pool with maxWorkers workers
-	for i := 0; i < concurrency; i++ {
-		pool <- struct{}{}
-	}
+	pool := b.pools.Get(taskProcessor, concurrency)
 
 	// Stop receiving as soon as consuming stops, whether because of an error or StopConsuming.
 	// Otherwise the goroutine would keep taking messages from the queue with nobody to process them.
@@ -85,6 +82,9 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 		close(stop)
 		for delivery := range deliveries {
 			b.release(delivery, qURL)
+			if concurrency > 0 {
+				pool <- struct{}{}
+			}
 		}
 	}()
 
@@ -97,6 +97,12 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 	}()
 
 	if err := b.consume(deliveries, concurrency, taskProcessor, pool); err != nil {
+		if !b.GetRetry() {
+			// Stopped at the same time, which is not a failure of the worker
+			log.Error("Failed to consume a task", "error", err)
+			b.processingWG.Wait()
+			return false, nil
+		}
 		return b.GetRetry(), err
 	}
 

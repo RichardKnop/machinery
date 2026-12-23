@@ -21,6 +21,7 @@ import (
 	"github.com/RichardKnop/machinery/v2/brokers/iface"
 	"github.com/RichardKnop/machinery/v2/common"
 	"github.com/RichardKnop/machinery/v2/config"
+	"github.com/RichardKnop/machinery/v2/internal/pool"
 	"github.com/RichardKnop/machinery/v2/log"
 	"github.com/RichardKnop/machinery/v2/tasks"
 )
@@ -42,6 +43,7 @@ type Broker struct {
 	pool         atomic.Pointer[redis.Pool] // created on first use, which can be while stopping
 	consumingMu  sync.RWMutex               // held for reading while consuming
 	processingWG sync.WaitGroup             // use wait group to make sure task processing completes
+	pools        pool.Pools
 	// If set, path to a socket file overrides hostname
 	socketPath           string
 	redsync              *redsync.Redsync
@@ -103,20 +105,15 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 		return b.GetRetry(), errs.ErrConsumerStopped
 	}
 
-	// Channel to which we will push tasks ready for processing by worker
-	deliveries := make(chan []byte, concurrency)
-	pool := make(chan struct{}, concurrency)
+	// Messages are only received once there is a slot to run them, so they stay available to
+	// other workers until then
+	pool := b.pools.Get(taskProcessor, concurrency)
+	deliveries := make(chan []byte)
 	stopConsumer := make(chan struct{})
 
-	// initialize worker pool with maxWorkers workers
-	for i := 0; i < concurrency; i++ {
-		pool <- struct{}{}
-	}
-
 	// A receiving goroutine keeps popping messages from the queue by BLPOP
-	// If the message is valid and can be unmarshaled into a proper structure
-	// we send it to the deliveries channel
 	go func() {
+		defer close(deliveries)
 
 		log.Info("Waiting for messages. To exit press CTRL+C")
 
@@ -124,32 +121,33 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 			select {
 			// A way to stop this goroutine from b.StopConsuming
 			case <-b.GetStopChan():
-				close(deliveries)
 				return
 			case <-stopConsumer:
-				close(deliveries)
 				return
 			case <-pool:
-				select {
-				case <-b.GetStopChan():
-					close(deliveries)
-					return
-				case <-stopConsumer:
-					close(deliveries)
-					return
-				default:
-				}
-
-				if taskProcessor.PreConsumeHandler() {
-					task, _ := b.nextTask(getQueue(b.GetConfig(), taskProcessor))
-					//TODO: should this error be ignored?
-					if len(task) > 0 {
-						deliveries <- task
-					}
-				}
-
-				pool <- struct{}{}
 			}
+
+			// Both can be ready, do not receive messages after stopping
+			select {
+			case <-b.GetStopChan():
+				pool <- struct{}{}
+				return
+			case <-stopConsumer:
+				pool <- struct{}{}
+				return
+			default:
+			}
+
+			var task []byte
+			if taskProcessor.PreConsumeHandler() {
+				//TODO: should this error be ignored?
+				task, _ = b.nextTask(getQueue(b.GetConfig(), taskProcessor))
+			}
+			if len(task) == 0 {
+				pool <- struct{}{}
+				continue
+			}
+			deliveries <- task
 		}
 	}()
 
@@ -187,10 +185,16 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 		}
 	}()
 
-	err = b.consume(deliveries, concurrency, taskProcessor, stopConsumer)
+	err = b.consume(deliveries, pool, taskProcessor, stopConsumer)
 	// Waiting for the delayed tasks goroutine, so it does not keep running after a restart
 	<-delayedDone
 	if err != nil {
+		if !b.GetRetry() {
+			// Stopped at the same time, which is not a failure of the worker
+			log.Error("Failed to consume a task", "error", err)
+			b.processingWG.Wait()
+			return false, nil
+		}
 		return b.GetRetry(), err
 	}
 
@@ -349,20 +353,12 @@ func decodeScannedTasks(entries []string) ([]*tasks.Signature, error) {
 	return signatures, nil
 }
 
-// consume takes delivered messages from the channel and manages a worker pool
-// to process tasks concurrently
-func (b *Broker) consume(deliveries <-chan []byte, concurrency int, taskProcessor iface.TaskProcessor, stopConsumer chan struct{}) error {
+// consume runs a task for each delivered message. Its slot was taken from the pool when it was
+// received, and is returned once the task has finished
+func (b *Broker) consume(deliveries <-chan []byte, pool chan struct{}, taskProcessor iface.TaskProcessor, stopConsumer chan struct{}) error {
 	// Only the first error is returned. It stays in the channel until it is read, so tasks
 	// failing after that never have to wait
 	errorsChan := make(chan error, 1)
-	pool := make(chan struct{}, concurrency)
-
-	// init pool for Worker tasks execution, as many slots as Worker concurrency param
-	go func() {
-		for i := 0; i < concurrency; i++ {
-			pool <- struct{}{}
-		}
-	}()
 
 	for {
 		select {
@@ -371,20 +367,12 @@ func (b *Broker) consume(deliveries <-chan []byte, concurrency int, taskProcesso
 			close(stopConsumer)
 			for d := range deliveries {
 				b.requeueMessage(d, taskProcessor)
+				pool <- struct{}{}
 			}
 			return err
 		case d, open := <-deliveries:
 			if !open {
 				return nil
-			}
-			if concurrency > 0 {
-				// get execution slot from pool (blocks until one is available)
-				select {
-				case <-b.GetStopChan():
-					b.requeueMessage(d, taskProcessor)
-					continue
-				case <-pool:
-				}
 			}
 
 			b.processingWG.Add(1)
@@ -402,10 +390,8 @@ func (b *Broker) consume(deliveries <-chan []byte, concurrency int, taskProcesso
 
 				b.processingWG.Done()
 
-				if concurrency > 0 {
-					// give slot back to pool
-					pool <- struct{}{}
-				}
+				// give slot back to pool
+				pool <- struct{}{}
 			}()
 		}
 	}

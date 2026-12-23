@@ -58,7 +58,7 @@ func TestStopConsumingAfterSimultaneousErrors(t *testing.T) {
 		}
 
 		requireReturns(t, "consume", func() {
-			assert.EqualError(t, broker.consume(deliveries, concurrency, processor, nil), "failed")
+			assert.EqualError(t, broker.consume(deliveries, concurrency, processor, nil, new(sync.WaitGroup)), "failed")
 		})
 		requireReturns(t, "StopConsuming", broker.StopConsuming)
 	}
@@ -77,7 +77,7 @@ func TestConsumeManyErrors(t *testing.T) {
 			}
 
 			requireReturns(t, "consume", func() {
-				assert.Error(t, broker.consume(deliveries, concurrency, doNothingProcessor{}, nil))
+				assert.Error(t, broker.consume(deliveries, concurrency, doNothingProcessor{}, nil, new(sync.WaitGroup)))
 			})
 			requireReturns(t, "StopConsuming", broker.StopConsuming)
 		}
@@ -93,13 +93,13 @@ func TestConsumeConnectionLost(t *testing.T) {
 
 	// The channel can be closed without the connection being closed
 	requireReturns(t, "consume", func() {
-		assert.ErrorIs(t, broker.consume(deliveries, 0, doNothingProcessor{}, nil), errDeliveriesClosed)
+		assert.ErrorIs(t, broker.consume(deliveries, 0, doNothingProcessor{}, nil, new(sync.WaitGroup)), errDeliveriesClosed)
 	})
 
 	closed := make(chan *amqp.Error, 1)
 	closed <- amqp.ErrClosed
 	requireReturns(t, "consume", func() {
-		err := broker.consume(deliveries, 0, doNothingProcessor{}, closed)
+		err := broker.consume(deliveries, 0, doNothingProcessor{}, closed, new(sync.WaitGroup))
 		require.Error(t, err)
 		assert.Equal(t, amqp.ErrClosed, err, "the reason has to be returned if it is known")
 	})

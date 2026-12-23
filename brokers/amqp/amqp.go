@@ -13,8 +13,10 @@ import (
 	"github.com/RichardKnop/machinery/v2/brokers/iface"
 	"github.com/RichardKnop/machinery/v2/common"
 	"github.com/RichardKnop/machinery/v2/config"
+	"github.com/RichardKnop/machinery/v2/internal/pool"
 	"github.com/RichardKnop/machinery/v2/log"
 	"github.com/RichardKnop/machinery/v2/tasks"
+	"github.com/google/uuid"
 	amqp "github.com/rabbitmq/amqp091-go"
 )
 
@@ -33,6 +35,7 @@ type Broker struct {
 	common.Broker
 	common.AMQPConnector
 	processingWG sync.WaitGroup // use wait group to make sure task processing completes on interrupt signal
+	pools        pool.Pools
 
 	connections      map[connectionKey]*AMQPConnection
 	connectionsMutex sync.RWMutex
@@ -80,7 +83,25 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 		b.GetRetryFunc()(b.GetRetryStopChan())
 		return b.GetRetry(), err
 	}
-	defer b.Close(channel, conn)
+	// Tasks can still be running after an error, and need the channel to ack their messages.
+	// Otherwise RabbitMQ would deliver them again.
+	var running sync.WaitGroup
+	closeWhenFinished := func() {
+		running.Wait()
+		b.Close(channel, conn)
+	}
+	stopped := false
+	defer func() {
+		if stopped {
+			closeWhenFinished()
+		} else {
+			go closeWhenFinished() // start again without waiting
+		}
+	}()
+
+	if consumerTag == "" {
+		consumerTag = "machinery_" + uuid.NewString() // needed to cancel it
+	}
 
 	if err = channel.Qos(
 		b.GetConfig().AMQP.PrefetchCount,
@@ -105,9 +126,25 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 
 	log.Info("Waiting for messages. To exit press CTRL+C")
 
-	if err := b.consume(deliveries, concurrency, taskProcessor, amqpCloseChan); err != nil {
+	if err := b.consume(deliveries, concurrency, taskProcessor, amqpCloseChan, &running); err != nil {
+		// Return messages which were received, but not started. This fails if the connection is
+		// lost, RabbitMQ requeues them in this case.
+		if cancelErr := channel.Cancel(consumerTag, false); cancelErr == nil {
+			for d := range deliveries {
+				b.nack(d, false, true)
+			}
+		}
+		if !b.GetRetry() {
+			// Stopped at the same time, which is not a failure of the worker
+			log.Error("Failed to consume a task", "error", err)
+			stopped = true
+			b.processingWG.Wait()
+			return false, nil
+		}
 		return b.GetRetry(), err
 	}
+
+	stopped = true
 
 	// Waiting for any tasks being processed to finish
 	b.processingWG.Wait()
@@ -298,15 +335,8 @@ func (b *Broker) openQueue(queue, bindingKey string) (*AMQPConnection, error) {
 
 // consume takes delivered messages from the channel and manages a worker pool
 // to process tasks concurrently
-func (b *Broker) consume(deliveries <-chan amqp.Delivery, concurrency int, taskProcessor iface.TaskProcessor, amqpCloseChan <-chan *amqp.Error) error {
-	pool := make(chan struct{}, concurrency)
-
-	// initialize worker pool with maxWorkers workers
-	go func() {
-		for i := 0; i < concurrency; i++ {
-			pool <- struct{}{}
-		}
-	}()
+func (b *Broker) consume(deliveries <-chan amqp.Delivery, concurrency int, taskProcessor iface.TaskProcessor, amqpCloseChan <-chan *amqp.Error, running *sync.WaitGroup) error {
+	pool := b.pools.Get(taskProcessor, concurrency)
 
 	// Only the first error is returned. It stays in the channel until it is read, so tasks
 	// failing after that never have to wait. They would keep their place in the pool, which
@@ -337,6 +367,7 @@ func (b *Broker) consume(deliveries <-chan amqp.Delivery, concurrency int, taskP
 			}
 
 			b.processingWG.Add(1)
+			running.Add(1)
 
 			// Consume the task inside a gotourine so multiple tasks
 			// can be processed concurrently
@@ -350,6 +381,7 @@ func (b *Broker) consume(deliveries <-chan amqp.Delivery, concurrency int, taskP
 				}
 
 				b.processingWG.Done()
+				running.Done()
 
 				if concurrency > 0 {
 					// give worker back to pool
