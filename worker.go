@@ -300,11 +300,6 @@ func (worker *Worker) taskSucceeded(signature *tasks.Signature, taskResults []*t
 		return nil
 	}
 
-	// Defer purging of group meta queue if we are using AMQP backend
-	if worker.hasAMQPBackend() {
-		defer worker.server.GetBackend().PurgeGroupMeta(signature.GroupUUID)
-	}
-
 	// Trigger chord callback
 	shouldTrigger, err := worker.server.GetBackend().TriggerChord(signature.GroupUUID)
 	if err != nil {
@@ -321,6 +316,11 @@ func (worker *Worker) taskSucceeded(signature *tasks.Signature, taskResults []*t
 		signature.GroupUUID,
 		signature.GroupTaskCount,
 	)
+	if errors.Is(err, amqp.ErrGroupStatesConsumed) {
+		// Tasks finished at the same time, the worker reading their states triggers the chord
+		log.DEBUG.Printf("Chord of group %s is triggered by another task", signature.GroupUUID)
+		return nil
+	}
 	if err != nil {
 		log.ERROR.Printf(
 			"Failed to get tasks states for group:[%s]. Task count:[%d]. The chord may not be triggered. Error:[%s]",
@@ -329,6 +329,11 @@ func (worker *Worker) taskSucceeded(signature *tasks.Signature, taskResults []*t
 			err,
 		)
 		return nil
+	}
+
+	// Defer purging of group meta queue if we are using AMQP backend
+	if worker.hasAMQPBackend() {
+		defer worker.server.GetBackend().PurgeGroupMeta(signature.GroupUUID)
 	}
 
 	// Append group tasks' return values to chord task if it's not immutable

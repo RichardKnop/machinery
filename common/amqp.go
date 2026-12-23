@@ -104,7 +104,7 @@ func (ac *AMQPConnector) DeleteQueue(channel *amqp.Channel, queueName string) er
 func (*AMQPConnector) InspectQueue(channel *amqp.Channel, queueName string) (*amqp.Queue, error) {
 	queueState, err := channel.QueueInspect(queueName)
 	if err != nil {
-		return nil, fmt.Errorf("Queue inspect error: %s", err)
+		return nil, fmt.Errorf("Queue inspect error: %w", err)
 	}
 
 	return &queueState, nil

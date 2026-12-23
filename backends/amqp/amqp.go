@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/RichardKnop/machinery/v2/backends/iface"
 	"github.com/RichardKnop/machinery/v2/common"
@@ -27,6 +28,9 @@ import (
 	"github.com/RichardKnop/machinery/v2/tasks"
 	amqp "github.com/rabbitmq/amqp091-go"
 )
+
+// ErrGroupStatesConsumed is returned when states of tasks in a group were read by another worker
+var ErrGroupStatesConsumed = errors.New("group task states already consumed")
 
 // Backend represents an AMQP result backend
 type Backend struct {
@@ -39,9 +43,42 @@ func New(cnf *config.Config) iface.Backend {
 	return &Backend{Backend: common.NewBackend(cnf), AMQPConnector: common.AMQPConnector{}}
 }
 
-// InitGroup creates and saves a group meta data object
+// InitGroup creates the queue keeping states of completed tasks in the group. RabbitMQ can
+// return an error if it is first declared by several tasks finishing at the same time.
 func (b *Backend) InitGroup(groupUUID string, taskUUIDs []string) error {
-	return nil
+	conn, channel, _, _, err := b.connectGroupQueue(groupUUID)
+	if err != nil {
+		return err
+	}
+
+	return b.Close(channel, conn)
+}
+
+// connectGroupQueue declares the queue keeping states of completed tasks in a group
+func (b *Backend) connectGroupQueue(groupUUID string) (*amqp.Connection, *amqp.Channel, amqp.Queue, <-chan amqp.Confirmation, error) {
+	declareQueueArgs := amqp.Table{
+		// Time in milliseconds
+		// after that message will expire
+		"x-message-ttl": int32(b.getExpiresIn()),
+		// Time after that the queue will be deleted.
+		"x-expires": int32(b.getExpiresIn()),
+	}
+	conn, channel, queue, confirmsChan, _, err := b.Connect(
+		b.GetConfig().ResultBackend,
+		"",
+		b.GetConfig().TLSConfig,
+		b.GetConfig().AMQP.Exchange,     // exchange name
+		b.GetConfig().AMQP.ExchangeType, // exchange type
+		groupUUID,                       // queue name
+		true,                            // queue durable
+		true,                            // queue delete when unused
+		groupUUID,                       // queue binding key
+		nil,                             // exchange declare args
+		declareQueueArgs,                // queue declare args
+		nil,                             // queue binding args
+	)
+
+	return conn, channel, queue, confirmsChan, err
 }
 
 // GroupCompleted returns true if all tasks in a group finished
@@ -62,7 +99,8 @@ func (b *Backend) GroupCompleted(groupUUID string, groupTaskCount int) (bool, er
 	return queueState.Messages == groupTaskCount, nil
 }
 
-// GroupTaskStates returns states of all tasks in the group
+// GroupTaskStates returns states of all tasks in the group. They can only be read once,
+// ErrGroupStatesConsumed is returned if they have been, or are being read by another worker.
 func (b *Backend) GroupTaskStates(groupUUID string, groupTaskCount int) ([]*tasks.TaskState, error) {
 	conn, channel, err := b.Open(b.GetConfig().ResultBackend, b.GetConfig().TLSConfig)
 	if err != nil {
@@ -72,11 +110,11 @@ func (b *Backend) GroupTaskStates(groupUUID string, groupTaskCount int) ([]*task
 
 	queueState, err := b.InspectQueue(channel, groupUUID)
 	if err != nil {
-		return nil, err
+		return nil, groupStatesError(err)
 	}
 
 	if queueState.Messages != groupTaskCount {
-		return nil, fmt.Errorf("Already consumed: %v", err)
+		return nil, ErrGroupStatesConsumed
 	}
 
 	deliveries, err := channel.Consume(
@@ -89,12 +127,15 @@ func (b *Backend) GroupTaskStates(groupUUID string, groupTaskCount int) ([]*task
 		nil,       // arguments
 	)
 	if err != nil {
-		return nil, fmt.Errorf("Queue consume error: %s", err)
+		return nil, groupStatesError(fmt.Errorf("Queue consume error: %w", err))
 	}
 
 	states := make([]*tasks.TaskState, groupTaskCount)
 	for i := 0; i < groupTaskCount; i++ {
-		d := <-deliveries
+		d, ok := <-deliveries
+		if !ok {
+			return nil, fmt.Errorf("Consumer closed after receiving %d of %d task states", i, groupTaskCount)
+		}
 
 		state := new(tasks.TaskState)
 		decoder := json.NewDecoder(bytes.NewReader([]byte(d.Body)))
@@ -110,6 +151,23 @@ func (b *Backend) GroupTaskStates(groupUUID string, groupTaskCount int) ([]*task
 	}
 
 	return states, nil
+}
+
+// groupStatesError returns ErrGroupStatesConsumed if the error is caused by another worker
+// reading the queue (consumers are exclusive), or having finished reading it (which deletes it)
+func groupStatesError(err error) error {
+	var amqpErr *amqp.Error
+	if !errors.As(err, &amqpErr) {
+		return err
+	}
+
+	// AccessRefused is also used for missing permissions, which must not be hidden
+	inUse := amqpErr.Code == amqp.AccessRefused && strings.Contains(amqpErr.Reason, "in exclusive use")
+	if inUse || amqpErr.Code == amqp.NotFound {
+		return ErrGroupStatesConsumed
+	}
+
+	return err
 }
 
 // TriggerChord flags chord as triggered in the backend storage to make sure
@@ -342,27 +400,7 @@ func (b *Backend) markTaskCompleted(signature *tasks.Signature, taskState *tasks
 		return fmt.Errorf("JSON marshal error: %s", err)
 	}
 
-	declareQueueArgs := amqp.Table{
-		// Time in milliseconds
-		// after that message will expire
-		"x-message-ttl": int32(b.getExpiresIn()),
-		// Time after that the queue will be deleted.
-		"x-expires": int32(b.getExpiresIn()),
-	}
-	conn, channel, queue, confirmsChan, _, err := b.Connect(
-		b.GetConfig().ResultBackend,
-		"",
-		b.GetConfig().TLSConfig,
-		b.GetConfig().AMQP.Exchange,     // exchange name
-		b.GetConfig().AMQP.ExchangeType, // exchange type
-		signature.GroupUUID,             // queue name
-		true,                            // queue durable
-		true,                            // queue delete when unused
-		signature.GroupUUID,             // queue binding key
-		nil,                             // exchange declare args
-		declareQueueArgs,                // queue declare args
-		nil,                             // queue binding args
-	)
+	conn, channel, queue, confirmsChan, err := b.connectGroupQueue(signature.GroupUUID)
 	if err != nil {
 		return err
 	}

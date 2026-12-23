@@ -1,6 +1,7 @@
 package amqp_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/RichardKnop/machinery/v2/backends/amqp"
 	"github.com/RichardKnop/machinery/v2/config"
 	"github.com/RichardKnop/machinery/v2/tasks"
+	amqp091 "github.com/rabbitmq/amqp091-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -145,4 +147,67 @@ func TestPurgeState(t *testing.T) {
 	taskState, err = backend.GetState(signature.UUID)
 	assert.Nil(t, taskState)
 	assert.Error(t, err)
+}
+
+func TestGroupTaskStatesReadOnce(t *testing.T) {
+	const (
+		groupUUID = "testReadOnceGroupUUID"
+		taskCount = 3
+		readers   = 8
+	)
+
+	backend := amqp.New(newConfig(t))
+	require.NoError(t, backend.InitGroup(groupUUID, nil))
+	for i := 0; i < taskCount; i++ {
+		signature := &tasks.Signature{
+			UUID:           fmt.Sprintf("testReadOnceTaskUUID%d", i),
+			GroupUUID:      groupUUID,
+			GroupTaskCount: taskCount,
+		}
+		require.NoError(t, backend.SetStateSuccess(signature, nil))
+	}
+
+	results := make(chan error, readers)
+	for i := 0; i < readers; i++ {
+		go func() {
+			states, err := backend.GroupTaskStates(groupUUID, taskCount)
+			if err == nil && len(states) != taskCount {
+				err = fmt.Errorf("unexpected number of states: %d", len(states))
+			}
+			results <- err
+		}()
+	}
+
+	succeeded := 0
+	for i := 0; i < readers; i++ {
+		if err := <-results; err == nil {
+			succeeded++
+		} else {
+			assert.ErrorIs(t, err, amqp.ErrGroupStatesConsumed)
+		}
+	}
+	assert.Equal(t, 1, succeeded, "only one of them has to get the states")
+
+	// The queue is gone
+	_, err := backend.GroupTaskStates(groupUUID, taskCount)
+	assert.ErrorIs(t, err, amqp.ErrGroupStatesConsumed)
+}
+
+// RabbitMQ can return an error if the queue of a group is first declared by several tasks at once
+func TestInitGroupCreatesQueue(t *testing.T) {
+	const groupUUID = "testInitGroupUUID"
+
+	cnf := newConfig(t)
+	backend := amqp.New(cnf)
+	require.NoError(t, backend.InitGroup(groupUUID, nil))
+	defer func() { assert.NoError(t, backend.PurgeGroupMeta(groupUUID)) }()
+
+	conn, err := amqp091.Dial(cnf.ResultBackend)
+	require.NoError(t, err)
+	defer conn.Close()
+	channel, err := conn.Channel()
+	require.NoError(t, err)
+
+	_, err = channel.QueueDeclarePassive(groupUUID, true, true, false, false, nil)
+	assert.NoError(t, err, "queue has to exist before tasks of the group finish")
 }
