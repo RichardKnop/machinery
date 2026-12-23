@@ -268,9 +268,8 @@ func (b *Broker) Publish(ctx context.Context, signature *tasks.Signature) error 
 	if signature.ETA != nil {
 		now := time.Now().UTC()
 
-		if signature.ETA.After(now) {
-			delayMs := int64(signature.ETA.Sub(now) / time.Millisecond)
-
+		// Less than a millisecond is too short for RabbitMQ, so send the task straight away
+		if delayMs := signature.ETA.Sub(now).Milliseconds(); delayMs > 0 {
 			// Make sure the default queue exists once the delay expires, even if no worker
 			// has been started by then. Otherwise the task would be dropped.
 			if queue == b.GetConfig().DefaultQueue {
@@ -453,6 +452,10 @@ func (b *Broker) nack(delivery amqp.Delivery, multiple, requeue bool) {
 	}
 }
 
+// minDelayQueueExpiresMs is the shortest time a queue for delayed tasks is kept. RabbitMQ drops
+// a task if its queue expires between declaring it and publishing the task.
+const minDelayQueueExpiresMs = 10_000
+
 // delay a task by delayDuration miliseconds, the way it works is a new queue
 // is created without any consumers, the message is then published to this queue
 // with appropriate ttl expiration headers, after the expiration, it is sent to
@@ -491,6 +494,13 @@ func (b *Broker) delay(signature *tasks.Signature, delayMs int64) error {
 			b.GetConfig().AMQP.Exchange,
 			signature.RoutingKey, // routing key
 		)
+		expiresMs := delayMs * 2
+		if expiresMs < minDelayQueueExpiresMs {
+			expiresMs = minDelayQueueExpiresMs
+			// Older versions use a shorter expiration, and RabbitMQ does not allow declaring
+			// the same queue with different arguments
+			queueName += ".short"
+		}
 		declareQueueArgs = amqp.Table{
 			// Exchange where to send messages after TTL expiration.
 			"x-dead-letter-exchange": b.GetConfig().AMQP.Exchange,
@@ -500,7 +510,7 @@ func (b *Broker) delay(signature *tasks.Signature, delayMs int64) error {
 			// after that message will expire and be sent to destination.
 			"x-message-ttl": delayMs,
 			// Time after that the queue will be deleted.
-			"x-expires": delayMs * 2,
+			"x-expires": expiresMs,
 		}
 		messageProperties = amqp.Publishing{
 			Headers:      amqp.Table(signature.Headers),
