@@ -158,3 +158,33 @@ func TestSendChainWithContext(t *testing.T) {
 	assert.Equal(t, "a", receive(t, recorded))
 	assert.Equal(t, "ba", receive(t, recorded))
 }
+
+func TestPeriodicTaskSchedules(t *testing.T) {
+	t.Parallel()
+
+	for spec, valid := range map[string]bool{
+		"* * * * *":                  true,
+		"*/10 * * * * *":             true,
+		"TZ=Europe/London 0 6 * * *": true,
+		"@hourly":                    true,
+		"* * * *":                    false,
+		"60 * * * * *":               false,
+		"* * * * * * *":              false,
+	} {
+		server, _ := newRecordingServer(t, eagerlock.New())
+		err := server.RegisterPeriodicTask(spec, "name", record("a"))
+		assert.Equal(t, valid, err == nil, "%s: %v", spec, err)
+	}
+}
+
+func TestPeriodicTaskWithSeconds(t *testing.T) {
+	t.Parallel()
+
+	server, recorded := newRecordingServer(t, eagerlock.New())
+	require.NoError(t, server.RegisterPeriodicTask("* * * * * *", "name", record("a")))
+	receive(t, recorded)
+	start := time.Now()
+	receive(t, recorded)
+	receive(t, recorded)
+	assert.InDelta(t, 2, time.Since(start).Seconds(), 0.5)
+}

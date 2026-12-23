@@ -36,6 +36,17 @@ func TestLock_LockWithRetries(t *testing.T) {
 	assert.EqualError(t, err, ErrEagerLockFailed.Error())
 }
 
+func TestLockWithRetriesStopsAfterExpiry(t *testing.T) {
+	t.Parallel()
+
+	lock := New()
+	lock.interval = 100 * time.Millisecond
+
+	expiry := time.Now().Add(50 * time.Millisecond).UnixNano()
+	assert.NoError(t, lock.LockWithRetries("lock", expiry))
+	assert.Equal(t, ErrEagerLockFailed, lock.LockWithRetries("lock", expiry))
+}
+
 func TestNew(t *testing.T) {
 	t.Parallel()
 
