@@ -653,6 +653,8 @@ Alternatively, you can return `tasks.ErrRetryTaskLater` from your task and speci
 return tasks.NewErrRetryTaskLater("some error", 4 * time.Hour)
 ```
 
+If `RetryCount` is set, it limits these retries too. Otherwise the task is retried each time it returns this error.
+
 #### Get Pending Tasks
 
 Tasks currently waiting in the queue to be consumed by workers can be inspected, e.g.:

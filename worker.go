@@ -20,6 +20,10 @@ import (
 	"github.com/RichardKnop/machinery/v2/tasks"
 )
 
+// noRetriesLeft is the RetryCount of tasks which have used all of their retries. It is not 0,
+// as tasks without a RetryCount can be retried without a limit by returning ErrRetryTaskLater.
+const noRetriesLeft = -1
+
 // Worker represents a single worker process
 type Worker struct {
 	server            *Server
@@ -187,6 +191,10 @@ func (worker *Worker) Process(signature *tasks.Signature) error {
 		// retry the task after specified duration
 		retriableErr, ok := interface{}(err).(tasks.ErrRetryTaskLater)
 		if ok {
+			// There is no limit if RetryCount was never set
+			if signature.RetryCount == noRetriesLeft {
+				return worker.taskFailed(signature, err)
+			}
 			return worker.retryTaskIn(signature, retriableErr.RetryIn())
 		}
 
@@ -209,8 +217,8 @@ func (worker *Worker) taskRetry(signature *tasks.Signature) error {
 		return fmt.Errorf("Set state to 'retry' for task %s returned error: %s", signature.UUID, err)
 	}
 
-	// Decrement the retry counter, when it reaches 0, we won't retry again
-	signature.RetryCount--
+	// Decrement the retry counter, we won't retry again when there are none left
+	decrementRetryCount(signature)
 
 	// Increase retry timeout
 	signature.RetryTimeout = retry.FibonacciNext(signature.RetryTimeout)
@@ -226,12 +234,24 @@ func (worker *Worker) taskRetry(signature *tasks.Signature) error {
 	return err
 }
 
+// decrementRetryCount counts a retry, if their number is limited
+func decrementRetryCount(signature *tasks.Signature) {
+	switch {
+	case signature.RetryCount > 1:
+		signature.RetryCount--
+	case signature.RetryCount == 1:
+		signature.RetryCount = noRetriesLeft
+	}
+}
+
 // taskRetryIn republishes the task to the queue with ETA of now + retryIn.Seconds()
 func (worker *Worker) retryTaskIn(signature *tasks.Signature, retryIn time.Duration) error {
 	// Update task state to RETRY
 	if err := worker.server.GetBackend().SetStateRetry(signature); err != nil {
 		return fmt.Errorf("Set state to 'retry' for task %s returned error: %s", signature.UUID, err)
 	}
+
+	decrementRetryCount(signature)
 
 	// Delay task by retryIn duration
 	eta := time.Now().UTC().Add(retryIn)
