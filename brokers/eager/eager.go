@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/RichardKnop/machinery/v2/brokers/errs"
 	"github.com/RichardKnop/machinery/v2/brokers/iface"
 	"github.com/RichardKnop/machinery/v2/common"
 	"github.com/RichardKnop/machinery/v2/config"
@@ -57,7 +58,11 @@ func (eagerBroker *Broker) Publish(ctx context.Context, task *tasks.Signature) e
 	}
 
 	// blocking call to the task directly
-	return eagerBroker.worker.Process(signature)
+	err = eagerBroker.worker.Process(signature)
+	if errors.Is(err, errs.ErrStopTaskDeletion) {
+		return nil // only used by SQS
+	}
+	return err
 }
 
 // AssignWorker assigns a worker to the eager broker

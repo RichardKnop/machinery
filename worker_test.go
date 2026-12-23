@@ -151,3 +151,13 @@ func TestStopTaskDeletionOnError(t *testing.T) {
 	assert.Equal(t, errs.ErrStopTaskDeletion, worker.Process(&tasks.Signature{Name: "fail", StopTaskDeletionOnError: true}))
 	assert.NoError(t, worker.Process(&tasks.Signature{Name: "record", StopTaskDeletionOnError: true}))
 }
+
+func TestStopTaskDeletionOnErrorWithEagerBroker(t *testing.T) {
+	t.Parallel()
+
+	server, _ := newRecordingServer(t, eagerlock.New())
+	require.NoError(t, server.RegisterTask("fail", func() error { return errors.New("failed") }))
+
+	_, err := server.SendTask(&tasks.Signature{Name: "fail", StopTaskDeletionOnError: true})
+	assert.NoError(t, err)
+}
