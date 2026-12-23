@@ -44,6 +44,7 @@ type service struct {
 	image string
 	port  string
 	opts  []testcontainers.ContainerCustomizer
+	setup func(ctx context.Context, container testcontainers.Container, addr string) error // optional
 
 	once sync.Once
 	addr string
@@ -71,6 +72,21 @@ var (
 				wait.ForListeningPort("6379/tcp"),
 			),
 		},
+	}
+	redisCluster = &service{
+		image: redisImage,
+		port:  "6379/tcp",
+		opts: []testcontainers.ContainerCustomizer{
+			// Redis asks to confirm that only trusted hosts reach the cluster bus port, which is
+			// not published
+			testcontainers.WithCmd("redis-server", "--cluster-enabled", "yes",
+				"--cluster-bus-port-protected-mode", "no"),
+			testcontainers.WithWaitStrategyAndDeadline(startupTimeout,
+				wait.ForLog("Ready to accept connections"),
+				wait.ForListeningPort("6379/tcp"),
+			),
+		},
+		setup: setUpRedisCluster,
 	}
 	memcached = &service{
 		image: memcachedImage,
@@ -148,7 +164,39 @@ func (s *service) start() (string, error) {
 		return "", err
 	}
 
-	return container.PortEndpoint(ctx, s.port, "")
+	addr, err := container.PortEndpoint(ctx, s.port, "")
+	if err != nil {
+		return "", err
+	}
+	if s.setup != nil {
+		err = s.setup(ctx, container, addr)
+	}
+	return addr, err
+}
+
+// setUpRedisCluster makes a cluster of a single node, which tells clients to connect to addr
+func setUpRedisCluster(ctx context.Context, container testcontainers.Container, addr string) error {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return err
+	}
+	ips, err := net.DefaultResolver.LookupIP(ctx, "ip4", host)
+	if err != nil {
+		return err
+	}
+	script := fmt.Sprintf(`redis-cli config set cluster-announce-ip %s &&
+		redis-cli config set cluster-announce-port %s &&
+		redis-cli cluster addslotsrange 0 16383 &&
+		for i in $(seq 100); do redis-cli cluster info | grep -q cluster_state:ok && exit 0; sleep 0.1; done; exit 1`, ips[0], port)
+	code, output, err := container.Exec(ctx, []string{"sh", "-c", script})
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		text, _ := io.ReadAll(output)
+		return fmt.Errorf("could not create the cluster: %s", text)
+	}
+	return nil
 }
 
 // RabbitMQ returns an AMQP URL of a running RabbitMQ.
@@ -168,6 +216,12 @@ func RabbitMQWithFailover(t testing.TB) string {
 func Redis(t testing.TB) string {
 	t.Helper()
 	return redis.address(t)
+}
+
+// RedisCluster returns host:port of a running Redis Cluster with a single node.
+func RedisCluster(t testing.TB) string {
+	t.Helper()
+	return redisCluster.address(t)
 }
 
 // RedisSocket returns a path to a unix socket connected to a running Redis.

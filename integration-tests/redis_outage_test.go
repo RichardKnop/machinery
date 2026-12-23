@@ -1,12 +1,14 @@
 package integration_test
 
 import (
-	"fmt"
+	"bytes"
 	"net"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -29,6 +31,29 @@ type unreliableProxy struct {
 	down     bool
 	refused  int
 	sessions map[*proxySession]struct{}
+	fault    *proxyFault
+}
+
+// proxyFault starts an outage when a command is sent
+type proxyFault struct {
+	commands []string // in lower case
+	forward  bool     // Redis runs the command, only its reply is lost
+	started  chan struct{}
+}
+
+// startOutage returns the fault if data contains its command. It only happens once.
+func (p *unreliableProxy) startOutage(data []byte) *proxyFault {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	fault := p.fault
+	if fault == nil || !slices.ContainsFunc(fault.commands, func(command string) bool {
+		return bytes.Contains(bytes.ToLower(data), []byte(command))
+	}) {
+		return nil
+	}
+	p.fault, p.down = nil, true
+	return fault
 }
 
 type proxySession struct {
@@ -74,11 +99,11 @@ func (p *unreliableProxy) serve(client net.Conn) {
 	}
 	s := &proxySession{client: client, server: server, frozen: make(chan struct{})}
 	p.sessions[s] = struct{}{}
-	go s.copy(server, client)
-	go s.copy(client, server)
+	go s.copy(server, client, p.startOutage, func() { p.setDown(true) })
+	go s.copy(client, server, func([]byte) *proxyFault { return nil }, nil)
 }
 
-func (s *proxySession) copy(dst, src net.Conn) {
+func (s *proxySession) copy(dst, src net.Conn, startOutage func([]byte) *proxyFault, closeAll func()) {
 	buffer := make([]byte, 4096)
 	for {
 		n, err := src.Read(buffer)
@@ -93,6 +118,16 @@ func (s *proxySession) copy(dst, src net.Conn) {
 		if err != nil {
 			s.client.Close()
 			s.server.Close()
+			return
+		}
+		if fault := startOutage(buffer[:n]); fault != nil {
+			if fault.forward {
+				s.client.Close()
+				dst.Write(buffer[:n])
+				time.Sleep(100 * time.Millisecond) // for Redis to run it
+			}
+			closeAll()
+			close(fault.started)
 			return
 		}
 		if _, err := dst.Write(buffer[:n]); err != nil {
@@ -148,7 +183,7 @@ func TestRedisOutages(t *testing.T) {
 		// start returns a function sending a task which waits until it was run
 		start := func(t *testing.T) (*unreliableProxy, chan error, func()) {
 			proxy := newUnreliableProxy(t, addr)
-			id := fmt.Sprintf("outage_%d", time.Now().UnixNano())
+			id := "outage_" + uuid.NewString() // tests running in parallel must not share it
 			cnf := &config.Config{
 				DefaultQueue:  id,
 				NoUnixSignals: true,
