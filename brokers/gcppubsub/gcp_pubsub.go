@@ -8,7 +8,11 @@ import (
 	"sync"
 	"time"
 
-	"cloud.google.com/go/pubsub"
+	"cloud.google.com/go/pubsub/v2"
+	"cloud.google.com/go/pubsub/v2/apiv1/pubsubpb"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/RichardKnop/machinery/v2/brokers/iface"
 	"github.com/RichardKnop/machinery/v2/common"
 	"github.com/RichardKnop/machinery/v2/config"
@@ -53,30 +57,25 @@ func New(cnf *config.Config, projectID, subscriptionName string) (iface.Broker, 
 
 	// Validate topic exists
 	defaultQueue := b.GetConfig().DefaultQueue
-	topic := b.service.Topic(defaultQueue)
-	defer topic.Stop()
-
-	topicExists, err := topic.Exists(ctx)
+	_, err := b.service.TopicAdminClient.GetTopic(ctx, &pubsubpb.GetTopicRequest{
+		Topic: fmt.Sprintf("projects/%s/topics/%s", b.service.Project(), defaultQueue),
+	})
+	if status.Code(err) == codes.NotFound {
+		return nil, fmt.Errorf("topic does not exist, instead got %s", defaultQueue)
+	}
 	if err != nil {
 		return nil, err
-	}
-	if !topicExists {
-		return nil, fmt.Errorf("topic does not exist, instead got %s", defaultQueue)
 	}
 
 	// Validate subscription exists
-	sub := b.service.Subscription(b.subscriptionName)
-
-	if b.MaxExtension != 0 {
-		sub.ReceiveSettings.MaxExtension = b.MaxExtension
+	_, err = b.service.SubscriptionAdminClient.GetSubscription(ctx, &pubsubpb.GetSubscriptionRequest{
+		Subscription: fmt.Sprintf("projects/%s/subscriptions/%s", b.service.Project(), b.subscriptionName),
+	})
+	if status.Code(err) == codes.NotFound {
+		return nil, fmt.Errorf("subscription does not exist, instead got %s", b.subscriptionName)
 	}
-
-	subscriptionExists, err := sub.Exists(ctx)
 	if err != nil {
 		return nil, err
-	}
-	if !subscriptionExists {
-		return nil, fmt.Errorf("subscription does not exist, instead got %s", b.subscriptionName)
 	}
 
 	return b, nil
@@ -96,7 +95,7 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 
 	b.Broker.StartConsuming(consumerTag, concurrency, taskProcessor)
 
-	sub := b.service.Subscription(b.subscriptionName)
+	sub := b.service.Subscriber(b.subscriptionName)
 
 	if b.MaxExtension != 0 {
 		sub.ReceiveSettings.MaxExtension = b.MaxExtension
@@ -146,8 +145,8 @@ func (b *Broker) Publish(ctx context.Context, signature *tasks.Signature) error 
 		return fmt.Errorf("JSON marshal error: %s", err)
 	}
 
-	topic := b.service.Topic(signature.RoutingKey)
-	defer topic.Stop()
+	publisher := b.service.Publisher(signature.RoutingKey)
+	defer publisher.Stop()
 
 	// Check the ETA signature field, if it is set and it is in the future,
 	// delay the task
@@ -155,11 +154,11 @@ func (b *Broker) Publish(ctx context.Context, signature *tasks.Signature) error 
 		now := time.Now().UTC()
 
 		if signature.ETA.After(now) {
-			topic.PublishSettings.DelayThreshold = signature.ETA.Sub(now)
+			publisher.PublishSettings.DelayThreshold = signature.ETA.Sub(now)
 		}
 	}
 
-	result := topic.Publish(ctx, &pubsub.Message{
+	result := publisher.Publish(ctx, &pubsub.Message{
 		Data: msg,
 	})
 

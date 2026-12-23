@@ -5,8 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"cloud.google.com/go/pubsub"
-	"cloud.google.com/go/pubsub/pstest"
+	"cloud.google.com/go/pubsub/v2"
+	"cloud.google.com/go/pubsub/v2/apiv1/pubsubpb"
+	"cloud.google.com/go/pubsub/v2/pstest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/api/option"
@@ -33,9 +34,13 @@ func newServer(t *testing.T) *machinery.Server {
 	require.NoError(t, err)
 	t.Cleanup(func() { client.Close() })
 
-	topic, err := client.CreateTopic(context.Background(), "queue")
+	ctx := context.Background()
+	topic, err := client.TopicAdminClient.CreateTopic(ctx, &pubsubpb.Topic{Name: "projects/project/topics/queue"})
 	require.NoError(t, err)
-	_, err = client.CreateSubscription(context.Background(), "subscription", pubsub.SubscriptionConfig{Topic: topic})
+	_, err = client.SubscriptionAdminClient.CreateSubscription(ctx, &pubsubpb.Subscription{
+		Name:  "projects/project/subscriptions/subscription",
+		Topic: topic.Name,
+	})
 	require.NoError(t, err)
 
 	cnf := &config.Config{DefaultQueue: "queue", NoUnixSignals: true, GCPPubSub: &config.GCPPubSubConfig{Client: client}}
@@ -94,4 +99,17 @@ func TestQuitBeforeLaunch(t *testing.T) {
 	worker := newServer(t).NewWorker("worker", 1)
 	worker.Quit()
 	assert.NoError(t, worker.Launch())
+}
+
+func TestTopicAndSubscriptionHaveToExist(t *testing.T) {
+	t.Parallel()
+
+	cnf := newServer(t).GetConfig()
+
+	_, err := gcppubsub.New(cnf, "project", "missing")
+	assert.EqualError(t, err, "subscription does not exist, instead got missing")
+
+	cnf.DefaultQueue = "missing"
+	_, err = gcppubsub.New(cnf, "project", "subscription")
+	assert.EqualError(t, err, "topic does not exist, instead got missing")
 }
