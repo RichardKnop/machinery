@@ -14,20 +14,12 @@ concurrency:
 
 jobs:
   unit:
-    name: Unit tests (${{ matrix.version }})
+    name: Unit tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - version: v1
-            directory: .
-          - version: v2
-            directory: v2
     defaults:
       run:
-        working-directory: ${{ matrix.directory }}
+        working-directory: v2
     steps:
       - uses: actions/checkout@v7
         with:
@@ -35,17 +27,13 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: stable
-          cache-dependency-path: ${{ matrix.directory }}/go.sum
+          cache-dependency-path: v2/go.sum
       - run: go test ./...
 
   integration:
-    name: Integration tests (${{ matrix.version }})
+    name: Integration tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        version: [v1, v2]
     defaults:
       run:
         working-directory: integration-tests
@@ -58,4 +46,4 @@ jobs:
           go-version: stable
           cache-dependency-path: integration-tests/go.sum
       # Services are started in containers by the tests
-      - run: go test -count=1 -timeout 10m ./${{ matrix.version }}/...
+      - run: go test -count=1 -timeout 10m ./...

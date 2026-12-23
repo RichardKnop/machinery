@@ -13,7 +13,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -39,10 +38,6 @@ const (
 	AMQPURLSeparator = ","
 )
 
-// legacyRabbitMQConfig permits transient non-exclusive queues, which recent versions
-// of RabbitMQ reject by default. The AMQP result backend of machinery v1 needs them.
-const legacyRabbitMQConfig = "deprecated_features.permit.transient_nonexcl_queues = true\n"
-
 // service is a container shared by all tests in a package.
 type service struct {
 	image string
@@ -55,24 +50,16 @@ type service struct {
 }
 
 var (
-	rabbitMQOptions = []testcontainers.ContainerCustomizer{
-		// The port opens before the broker accepts clients, so wait for the log too.
-		testcontainers.WithWaitStrategyAndDeadline(startupTimeout,
-			wait.ForLog("Server startup complete"),
-			wait.ForListeningPort("5672/tcp"),
-		),
-	}
-	rabbitMQ       = &service{image: rabbitMQImage, port: "5672/tcp", opts: rabbitMQOptions}
-	legacyRabbitMQ = &service{
+	rabbitMQ = &service{
 		image: rabbitMQImage,
 		port:  "5672/tcp",
-		opts: append([]testcontainers.ContainerCustomizer{
-			testcontainers.WithFiles(testcontainers.ContainerFile{
-				Reader:            strings.NewReader(legacyRabbitMQConfig),
-				ContainerFilePath: "/etc/rabbitmq/conf.d/20-machinery.conf",
-				FileMode:          0o644,
-			}),
-		}, rabbitMQOptions...),
+		opts: []testcontainers.ContainerCustomizer{
+			// The port opens before the broker accepts clients, so wait for the log too.
+			testcontainers.WithWaitStrategyAndDeadline(startupTimeout,
+				wait.ForLog("Server startup complete"),
+				wait.ForListeningPort("5672/tcp"),
+			),
+		},
 	}
 	redis = &service{
 		image: redisImage,
@@ -165,18 +152,6 @@ func RabbitMQ(t testing.TB) string {
 func RabbitMQWithFailover(t testing.TB) string {
 	t.Helper()
 	return unreachableAMQPURL + AMQPURLSeparator + RabbitMQ(t)
-}
-
-// LegacyRabbitMQ is like RabbitMQ, for machinery v1.
-func LegacyRabbitMQ(t testing.TB) string {
-	t.Helper()
-	return fmt.Sprintf("amqp://guest:guest@%s/", legacyRabbitMQ.address(t))
-}
-
-// LegacyRabbitMQWithFailover is like RabbitMQWithFailover, for machinery v1.
-func LegacyRabbitMQWithFailover(t testing.TB) string {
-	t.Helper()
-	return unreachableAMQPURL + AMQPURLSeparator + LegacyRabbitMQ(t)
 }
 
 // Redis returns host:port of a running Redis.

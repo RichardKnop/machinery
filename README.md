@@ -11,7 +11,6 @@ Machinery is an asynchronous task queue/job queue based on distributed message p
 
 ---
 
-* [V2 Experiment](#v2-experiment)
 * [First Steps](#first-steps)
 * [Configuration](#configuration)
   * [Lock](#lock)
@@ -49,64 +48,40 @@ Machinery is an asynchronous task queue/job queue based on distributed message p
   * [Dependencies](#dependencies)
   * [Testing](#testing)
 
-### V2
-
-I recommend using V2 in order to avoid having to import all dependencies for brokers and backends you are not using.
-
-Instead of factory, you will need to inject broker and backend objects to the server constructor:
-
-```go
-import (
-  "github.com/RichardKnop/machinery/v2"
-  backendsiface "github.com/RichardKnop/machinery/v2/backends/iface"
-  brokersiface "github.com/RichardKnop/machinery/v2/brokers/iface"
-  locksiface "github.com/RichardKnop/machinery/v2/locks/iface"
-)
-
-var broker brokersiface.Broker
-var backend backendsiface.Backend
-var lock locksiface.Lock
-server := machinery.NewServer(cnf, broker, backend, lock)
-// server.NewWorker("machinery", 10)
-```
-
 ### First Steps
 
-To install recommended v2 release:
+To install machinery:
 
 ```sh
 go get github.com/RichardKnop/machinery/v2
 ```
 
-If you want to use legacy v1 version, you still can:
+Machinery v1 is no longer maintained and does not receive security fixes. Its code was removed from the master branch, but all of its releases remain available. The last one is `v1.10.8`:
 
 ```sh
-go get github.com/RichardKnop/machinery
+go get github.com/RichardKnop/machinery@v1.10.8
 ```
 
 First, you will need to define some tasks. Look at sample tasks in `v2/example/tasks/tasks.go` to see a few examples.
 
-Second, you will need to launch a worker process with one of these commands (v2 is recommended since it doesn't import dependencies for all brokers / backends, only those you actually need):
+Second, you will need to launch a worker process with one of these commands:
 
 ```sh
 cd v2/
 go run example/amqp/main.go worker
 go run example/redigo/main.go worker // Redis with redigo driver
 go run example/go-redis/main.go worker // Redis with Go Redis driver
-
-go run example/amqp/main.go worker
-go run example/redis/main.go worker
 ```
 
 ![Example worker][1]
 
-Finally, once you have a worker running and waiting for tasks to consume, send some tasks with one of these commands (v2 is recommended since it doesn't import dependencies for all brokers / backends, only those you actually need):
+Finally, once you have a worker running and waiting for tasks to consume, send some tasks with one of these commands:
 
 ```sh
 cd v2
-go run v2/example/amqp/main.go send
-go run v2/example/redigo/main.go send // Redis with redigo driver
-go run v2/example/go-redis/main.go send // Redis with Go Redis driver
+go run example/amqp/main.go send
+go run example/redigo/main.go send // Redis with redigo driver
+go run example/go-redis/main.go send // Redis with Go Redis driver
 ```
 
 You will be able to see the tasks being processed asynchronously by the worker:
@@ -348,13 +323,13 @@ If you wish to expire the records, you can configure the `TTL` field in AWS admi
 
 Redis related configuration. Not necessary if you are using other backend.
 
-See: [config](/v1/config/config.go) (TODO)
+See: [config](/v2/config/config.go) (TODO)
 
 #### GCPPubSub
 
 GCPPubSub related configuration. Not necessary if you are using other backend.
 
-See: [config](/v1/config/config.go) (TODO)
+See: [config](/v2/config/config.go) (TODO)
 
 ### Custom Logger
 
@@ -376,7 +351,7 @@ type Interface interface {
 }
 ```
 
-Then just set the logger in your setup code by calling `Set` function exported by `github.com/RichardKnop/machinery/v1/log` package:
+Then just set the logger in your setup code by calling `Set` function exported by `github.com/RichardKnop/machinery/v2/log` package:
 
 ```go
 log.Set(myCustomLogger)
@@ -388,8 +363,12 @@ A Machinery library must be instantiated before use. The way this is done is by 
 
 ```go
 import (
-  "github.com/RichardKnop/machinery/v1/config"
-  "github.com/RichardKnop/machinery/v1"
+  "github.com/RichardKnop/machinery/v2"
+  "github.com/RichardKnop/machinery/v2/config"
+
+  amqpbackend "github.com/RichardKnop/machinery/v2/backends/amqp"
+  amqpbroker "github.com/RichardKnop/machinery/v2/brokers/amqp"
+  eagerlock "github.com/RichardKnop/machinery/v2/locks/eager"
 )
 
 var cnf = &config.Config{
@@ -403,11 +382,13 @@ var cnf = &config.Config{
   },
 }
 
-server, err := machinery.NewServer(cnf)
-if err != nil {
-  // do something with the error
-}
+broker := amqpbroker.New(cnf)
+backend := amqpbackend.New(cnf)
+lock := eagerlock.New()
+server := machinery.NewServer(cnf, broker, backend, lock)
 ```
+
+The broker, result backend and lock are passed to the server, so only dependencies of those you use are compiled into your application. The eager lock only works within a single process. Use the Redis one if several servers register the same periodic tasks.
 
 ### Workers
 
@@ -616,7 +597,7 @@ Tasks can be called by passing an instance of `Signature` to an `Server` instanc
 
 ```go
 import (
-  "github.com/RichardKnop/machinery/v1/tasks"
+  "github.com/RichardKnop/machinery/v2/tasks"
 )
 
 signature := &tasks.Signature{
@@ -781,8 +762,8 @@ Running a single asynchronous task is fine but often you will want to design a w
 
 ```go
 import (
-  "github.com/RichardKnop/machinery/v1/tasks"
-  "github.com/RichardKnop/machinery/v1"
+  "github.com/RichardKnop/machinery/v2/tasks"
+  "github.com/RichardKnop/machinery/v2"
 )
 
 signature1 := tasks.Signature{
@@ -842,8 +823,8 @@ for _, asyncResult := range asyncResults {
 
 ```go
 import (
-  "github.com/RichardKnop/machinery/v1/tasks"
-  "github.com/RichardKnop/machinery/v1"
+  "github.com/RichardKnop/machinery/v2/tasks"
+  "github.com/RichardKnop/machinery/v2"
 )
 
 signature1 := tasks.Signature{
@@ -918,8 +899,8 @@ for _, result := range results {
 
 ```go
 import (
-  "github.com/RichardKnop/machinery/v1/tasks"
-  "github.com/RichardKnop/machinery/v1"
+  "github.com/RichardKnop/machinery/v2/tasks"
+  "github.com/RichardKnop/machinery/v2"
 )
 
 signature1 := tasks.Signature{
@@ -1004,7 +985,7 @@ Machinery now supports scheduling periodic tasks and workflows. See examples bel
 
 ```go
 import (
-  "github.com/RichardKnop/machinery/v1/tasks"
+  "github.com/RichardKnop/machinery/v2/tasks"
 )
 
 signature := &tasks.Signature{
@@ -1030,8 +1011,8 @@ if err != nil {
 
 ```go
 import (
-  "github.com/RichardKnop/machinery/v1/tasks"
-  "github.com/RichardKnop/machinery/v1"
+  "github.com/RichardKnop/machinery/v2/tasks"
+  "github.com/RichardKnop/machinery/v2"
 )
 
 signature1 := tasks.Signature{
@@ -1073,8 +1054,8 @@ if err != nil {
 
 ```go
 import (
-  "github.com/RichardKnop/machinery/v1/tasks"
-  "github.com/RichardKnop/machinery/v1"
+  "github.com/RichardKnop/machinery/v2/tasks"
+  "github.com/RichardKnop/machinery/v2"
 )
 
 signature1 := tasks.Signature{
@@ -1126,8 +1107,8 @@ if err != nil {
 
 ```go
 import (
-  "github.com/RichardKnop/machinery/v1/tasks"
-  "github.com/RichardKnop/machinery/v1"
+  "github.com/RichardKnop/machinery/v2/tasks"
+  "github.com/RichardKnop/machinery/v2"
 )
 
 signature1 := tasks.Signature{
@@ -1212,7 +1193,6 @@ Unit tests have no external dependencies:
 
 ```sh
 make test
-(cd v2 && make test)
 ```
 
 Integration tests only require [Docker](https://www.docker.com/) to be running:
