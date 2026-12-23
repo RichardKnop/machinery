@@ -20,6 +20,9 @@ import (
 	"github.com/RichardKnop/machinery/v2/tasks"
 )
 
+// minAckDeadline is the shortest time Pub/Sub waits for a message to be acknowledged
+const minAckDeadline = 10 * time.Second
+
 // Broker represents an Google Cloud Pub/Sub broker
 type Broker struct {
 	common.Broker
@@ -102,6 +105,13 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 	}
 
 	sub.ReceiveSettings.NumGoroutines = concurrency
+
+	// The library runs a function for each message it receives, and receives more messages than
+	// the worker can run, as some of them can be delayed tasks
+	var pool chan struct{}
+	if concurrency > 0 {
+		pool = make(chan struct{}, concurrency)
+	}
 	log.Info("Waiting for messages. To exit press CTRL+C")
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -111,8 +121,8 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 	}()
 
 	for {
-		err := sub.Receive(ctx, func(_ctx context.Context, msg *pubsub.Message) {
-			b.consumeOne(msg, taskProcessor)
+		err := sub.Receive(ctx, func(ctx context.Context, msg *pubsub.Message) {
+			b.consumeOne(ctx, msg, taskProcessor, pool)
 		})
 		if err == nil {
 			break
@@ -148,16 +158,7 @@ func (b *Broker) Publish(ctx context.Context, signature *tasks.Signature) error 
 	publisher := b.service.Publisher(signature.RoutingKey)
 	defer publisher.Stop()
 
-	// Check the ETA signature field, if it is set and it is in the future,
-	// delay the task
-	if signature.ETA != nil {
-		now := time.Now().UTC()
-
-		if signature.ETA.After(now) {
-			publisher.PublishSettings.DelayThreshold = signature.ETA.Sub(now)
-		}
-	}
-
+	// Pub/Sub cannot delay messages, workers wait for the ETA of a task instead
 	result := publisher.Publish(ctx, &pubsub.Message{
 		Data: msg,
 	})
@@ -172,8 +173,57 @@ func (b *Broker) Publish(ctx context.Context, signature *tasks.Signature) error 
 	return nil
 }
 
+// maxHold returns how long a message can wait before its task is started. It is delivered again
+// after MaxExtension, even if the task is still running, so this leaves half of it for the task.
+func (b *Broker) maxHold() time.Duration {
+	switch {
+	case b.MaxExtension < 0:
+		return minAckDeadline / 2 // the deadline is not extended
+	case b.MaxExtension == 0:
+		return pubsub.DefaultReceiveSettings.MaxExtension / 2
+	default:
+		return b.MaxExtension / 2
+	}
+}
+
+// waitForStart waits for the ETA of a task, and then for a slot in the pool. It returns false if
+// the message has to be returned to the subscription instead, for example when stopping.
+func (b *Broker) waitForStart(ctx context.Context, signature *tasks.Signature, pool chan struct{}) bool {
+	ctx, cancel := context.WithTimeout(ctx, b.maxHold())
+	defer cancel()
+
+	if signature.ETA != nil {
+		if delay := time.Until(*signature.ETA); delay > 0 {
+			timer := time.NewTimer(delay)
+			defer timer.Stop()
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				return false
+			}
+		}
+	}
+
+	if ctx.Err() != nil {
+		return false
+	}
+	if pool == nil {
+		return true
+	}
+	select {
+	case pool <- struct{}{}:
+	case <-ctx.Done():
+		return false
+	}
+	if ctx.Err() != nil { // both were ready
+		<-pool
+		return false
+	}
+	return true
+}
+
 // consumeOne processes a single message using TaskProcessor
-func (b *Broker) consumeOne(delivery *pubsub.Message, taskProcessor iface.TaskProcessor) {
+func (b *Broker) consumeOne(ctx context.Context, delivery *pubsub.Message, taskProcessor iface.TaskProcessor, pool chan struct{}) {
 	if len(delivery.Data) == 0 {
 		delivery.Nack()
 		log.Error("Received an empty message", "message_id", delivery.ID)
@@ -195,6 +245,14 @@ func (b *Broker) consumeOne(delivery *pubsub.Message, taskProcessor iface.TaskPr
 		delivery.Nack()
 		log.Error("Task is not registered", "message_id", delivery.ID, "task", sig.Name)
 		return
+	}
+
+	if !b.waitForStart(ctx, sig, pool) {
+		delivery.Nack()
+		return
+	}
+	if pool != nil {
+		defer func() { <-pool }()
 	}
 
 	err := taskProcessor.Process(sig)

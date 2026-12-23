@@ -633,6 +633,12 @@ eta := time.Now().UTC().Add(time.Second * 5)
 signature.ETA = &eta
 ```
 
+With Google Cloud Pub/Sub, workers receive delayed tasks straight away and hold them until their `ETA`:
+
+* A task is lost if its delay is longer than the message retention of the subscription, which is 7 days by default.
+* A worker holds a message for at most half of `MaxExtension`, 30 minutes by default, and then returns it to be delivered again. If the subscription has a dead-letter topic, this counts as a delivery attempt.
+* A worker holds up to 1,000 messages, including delayed tasks.
+
 #### Retry Tasks
 
 You can set a number of retry attempts before declaring task as failed. Fibonacci sequence will be used to space out retry requests over time. (See `RetryTimeout` for details.)
