@@ -763,6 +763,8 @@ worker.SetErrorHandler(func (err error) {
 })
 ```
 
+The error handler is also called each time the worker fails to receive tasks, for example because the broker is not available. The worker keeps trying to connect, waiting up to a minute between attempts. To give up instead, call `worker.Quit()` in the error handler, which makes `worker.Launch()` return.
+
 ### Workflows
 
 Running a single asynchronous task is fine but often you will want to design a workflow of tasks to be executed in an orchestrated way. There are couple of useful functions to help you design workflows.

@@ -23,7 +23,7 @@ type Broker struct {
 	registeredTaskNames registeredTaskNames
 	stopped             atomic.Bool
 	retryFunc           func(chan int)
-	retryOnce           sync.Once
+	retryMutex          sync.RWMutex
 	retryStopChan       chan int
 	stopChan            chan int
 	stopOnce            sync.Once
@@ -48,9 +48,20 @@ func (b *Broker) GetRetry() bool {
 	return !b.stopped.Load()
 }
 
-// GetRetryFunc ...
+// GetRetryFunc returns a function which waits before connecting again, longer each time
 func (b *Broker) GetRetryFunc() func(chan int) {
+	b.retryMutex.RLock()
+	defer b.retryMutex.RUnlock()
+
 	return b.retryFunc
+}
+
+// ResetRetryFunc makes the retry function start with short waits again. Call it after connecting.
+func (b *Broker) ResetRetryFunc() {
+	b.retryMutex.Lock()
+	defer b.retryMutex.Unlock()
+
+	b.retryFunc = retry.Closure()
 }
 
 // GetRetryStopChan ...
@@ -100,9 +111,12 @@ func (b *Broker) GetDelayedTasks() ([]*tasks.Signature, error) {
 // StartConsuming is a common part of StartConsuming method
 func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcessor iface.TaskProcessor) {
 	// Several workers can use the same broker
-	b.retryOnce.Do(func() {
+	b.retryMutex.Lock()
+	defer b.retryMutex.Unlock()
+
+	if b.retryFunc == nil {
 		b.retryFunc = retry.Closure()
-	})
+	}
 }
 
 // StopConsuming is a common part of StopConsuming. It can be called more than once, as several

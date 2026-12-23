@@ -58,6 +58,13 @@ func New(cnf *config.Config) iface.Broker {
 
 // StartConsuming enters a loop and waits for incoming messages
 func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcessor iface.TaskProcessor) (bool, error) {
+	select {
+	case <-b.GetStopChan():
+		// Stopped while restarting after an error
+		return b.GetRetry(), nil
+	default:
+	}
+
 	b.Broker.StartConsuming(consumerTag, concurrency, taskProcessor)
 
 	queueName := taskProcessor.CustomQueue()
@@ -80,9 +87,11 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 		amqp.Table(b.GetConfig().AMQP.QueueBindingArgs), // queue binding args
 	)
 	if err != nil {
-		b.GetRetryFunc()(b.GetRetryStopChan())
+		b.GetRetryFunc()(b.GetStopChan())
 		return b.GetRetry(), err
 	}
+	b.ResetRetryFunc()
+
 	// Tasks can still be running after an error, and need the channel to ack their messages.
 	// Otherwise RabbitMQ would deliver them again.
 	var running sync.WaitGroup
