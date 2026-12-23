@@ -105,6 +105,13 @@ func launchWorker(t *testing.T, queue *fakeQueue, concurrency int, heartbeat boo
 func requireQuit(t *testing.T, worker *machinery.Worker, stopped <-chan error) {
 	t.Helper()
 
+	require.NoError(t, quit(t, worker, stopped))
+}
+
+// quit returns the error the worker stopped with
+func quit(t *testing.T, worker *machinery.Worker, stopped <-chan error) error {
+	t.Helper()
+
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -117,10 +124,11 @@ func requireQuit(t *testing.T, worker *machinery.Worker, stopped <-chan error) {
 	}
 	select {
 	case err := <-stopped:
-		require.NoError(t, err)
+		return err
 	case <-time.After(testTimeout):
 		t.Fatal("worker did not stop consuming in time")
 	}
+	return nil
 }
 
 func requireReceive[T any](t *testing.T, c <-chan T, what string) {
@@ -170,7 +178,10 @@ func TestQuitAfterSimultaneousErrors(t *testing.T) {
 	requireReceive(t, restarts, "restart")
 	require.Eventually(t, func() bool { return len(queue.messages) == 0 }, testTimeout, time.Millisecond)
 
-	requireQuit(t, worker, stopped)
+	// The error of a task failing while quitting is returned, it depends on timing if there is one
+	if err := quit(t, worker, stopped); err != nil {
+		require.EqualError(t, err, "task unknown is not registered")
+	}
 }
 
 func TestQuitReleasesLateMessages(t *testing.T) {
