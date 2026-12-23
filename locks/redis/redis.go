@@ -66,7 +66,6 @@ func (r Lock) LockWithRetries(key string, unixTsToExpireNs int64) error {
 
 		err := r.Lock(key, unixTsToExpireNs)
 		if err == nil {
-			// 成功拿到锁，返回
 			return nil
 		}
 	}

@@ -160,8 +160,8 @@ const jsonType = "json"
 
 // storedResult is how results are stored
 type storedResult struct {
-	Type  string      `bson:"type"`
-	Value interface{} `bson:"value"`
+	Type  string `bson:"type"`
+	Value any    `bson:"value"`
 	// Raw is the original string if the value is a document. Results stored by v2.1.0 or older
 	// do not have it.
 	Raw string `bson:"raw,omitempty"`
@@ -187,7 +187,7 @@ func encodeResults(results []*tasks.TaskResult) []storedResult {
 }
 
 // decodeState reads a task state using the decode function of the driver
-func decodeState(decode func(interface{}) error) (*tasks.TaskState, error) {
+func decodeState(decode func(any) error) (*tasks.TaskState, error) {
 	state := new(tasks.TaskState)
 	if err := decode(state); err != nil {
 		return nil, err

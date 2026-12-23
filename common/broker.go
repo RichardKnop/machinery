@@ -43,7 +43,7 @@ func (b *Broker) GetConfig() *config.Config {
 	return b.cnf
 }
 
-// GetRetry ...
+// GetRetry returns whether workers should keep trying to consume tasks. It is false after stopping.
 func (b *Broker) GetRetry() bool {
 	return !b.stopped.Load()
 }
@@ -64,12 +64,12 @@ func (b *Broker) ResetRetryFunc() {
 	b.retryFunc = retry.Closure()
 }
 
-// GetRetryStopChan ...
+// GetRetryStopChan returns a channel which interrupts the retry function when stopping, if it is waiting
 func (b *Broker) GetRetryStopChan() chan int {
 	return b.retryStopChan
 }
 
-// GetStopChan ...
+// GetStopChan returns a channel which is closed when stopping
 func (b *Broker) GetStopChan() chan int {
 	return b.stopChan
 }

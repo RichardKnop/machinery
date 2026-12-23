@@ -40,44 +40,44 @@ func (l *slogLogger) writeRecord(skip int, message func() string, args ...any) {
 	_ = logger.Handler().Handle(ctx, record)
 }
 
-func (l *slogLogger) Print(v ...interface{}) {
+func (l *slogLogger) Print(v ...any) {
 	l.write(func() string { return fmt.Sprint(v...) })
 }
 
-func (l *slogLogger) Printf(format string, v ...interface{}) {
+func (l *slogLogger) Printf(format string, v ...any) {
 	l.write(func() string { return fmt.Sprintf(format, v...) })
 }
 
-func (l *slogLogger) Println(v ...interface{}) {
+func (l *slogLogger) Println(v ...any) {
 	l.write(func() string { return fmt.Sprintln(v...) })
 }
 
-func (l *slogLogger) Fatal(v ...interface{}) {
+func (l *slogLogger) Fatal(v ...any) {
 	l.write(func() string { return fmt.Sprint(v...) })
 	os.Exit(1)
 }
 
-func (l *slogLogger) Fatalf(format string, v ...interface{}) {
+func (l *slogLogger) Fatalf(format string, v ...any) {
 	l.write(func() string { return fmt.Sprintf(format, v...) })
 	os.Exit(1)
 }
 
-func (l *slogLogger) Fatalln(v ...interface{}) {
+func (l *slogLogger) Fatalln(v ...any) {
 	l.write(func() string { return fmt.Sprintln(v...) })
 	os.Exit(1)
 }
 
-func (l *slogLogger) Panic(v ...interface{}) {
+func (l *slogLogger) Panic(v ...any) {
 	l.write(func() string { return fmt.Sprint(v...) })
 	panic(fmt.Sprint(v...))
 }
 
-func (l *slogLogger) Panicf(format string, v ...interface{}) {
+func (l *slogLogger) Panicf(format string, v ...any) {
 	l.write(func() string { return fmt.Sprintf(format, v...) })
 	panic(fmt.Sprintf(format, v...))
 }
 
-func (l *slogLogger) Panicln(v ...interface{}) {
+func (l *slogLogger) Panicln(v ...any) {
 	l.write(func() string { return fmt.Sprintln(v...) })
 	panic(fmt.Sprintln(v...))
 }

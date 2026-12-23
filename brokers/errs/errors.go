@@ -5,7 +5,7 @@ import (
 	"fmt"
 )
 
-// ErrCouldNotUnmarshalTaskSignature ...
+// ErrCouldNotUnmarshalTaskSignature is returned if a message is not a valid task signature
 type ErrCouldNotUnmarshalTaskSignature struct {
 	msg    []byte
 	reason string

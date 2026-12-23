@@ -82,7 +82,7 @@ func testChordsTriggeredOnce(t *testing.T, newBackend func(*testing.T, *config.C
 	var mu sync.Mutex
 	triggered := make(map[string]int)
 	sums := make(map[string]int64)
-	require.NoError(t, server.RegisterTasks(map[string]interface{}{
+	require.NoError(t, server.RegisterTasks(map[string]any{
 		"one": func() (int64, error) { return 1, nil },
 		"callback": func(id string, results ...int64) error {
 			mu.Lock()

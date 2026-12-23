@@ -51,7 +51,7 @@ func TestDynamoDBResultTypes(t *testing.T) {
 	backend, err := dynamodbbackend.New(&config.Config{ResultsExpireIn: 3600, DynamoDB: setupDynamoDB(t)})
 	require.NoError(t, err)
 
-	expected := []interface{}{
+	expected := []any{
 		int64(-9007199254740993), uint64(18446744073709551615), 1234567.5, true, "1", "", "[1 2]",
 		[]int64{1, 2}, []float64{0.5}, []bool{true, false}, []string{"a b", "c"}, []byte("bytes"), []int64{},
 	}

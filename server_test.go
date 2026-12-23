@@ -17,7 +17,7 @@ func TestRegisterTasks(t *testing.T) {
 	t.Parallel()
 
 	server := getTestServer(t)
-	err := server.RegisterTasks(map[string]interface{}{
+	err := server.RegisterTasks(map[string]any{
 		"test_task": func() error { return nil },
 	})
 	assert.NoError(t, err)

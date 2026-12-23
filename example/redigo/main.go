@@ -87,7 +87,7 @@ func startServer() (*machinery.Server, error) {
 	server := machinery.NewServer(cnf, broker, backend, lock)
 
 	// Register tasks
-	tasksMap := map[string]interface{}{
+	tasksMap := map[string]any{
 		"add":               exampletasks.Add,
 		"multiply":          exampletasks.Multiply,
 		"sum_ints":          exampletasks.SumInts,

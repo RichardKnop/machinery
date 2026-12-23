@@ -34,7 +34,6 @@ func (e *Lock) LockWithRetries(key string, value int64) error {
 	for i := 0; i <= e.retries; i++ {
 		err := e.Lock(key, value)
 		if err == nil {
-			//成功拿到锁，返回
 			return nil
 		}
 

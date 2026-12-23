@@ -40,7 +40,7 @@ type GroupMeta struct {
 	TTL            int64     `bson:"ttl,omitempty"`
 }
 
-// NewPendingTaskState ...
+// NewPendingTaskState returns the state of a task which was sent
 func NewPendingTaskState(signature *Signature) *TaskState {
 	return &TaskState{
 		TaskUUID:  signature.UUID,
@@ -50,7 +50,7 @@ func NewPendingTaskState(signature *Signature) *TaskState {
 	}
 }
 
-// NewReceivedTaskState ...
+// NewReceivedTaskState returns the state of a task which was received by a worker
 func NewReceivedTaskState(signature *Signature) *TaskState {
 	return &TaskState{
 		TaskUUID: signature.UUID,
@@ -58,7 +58,7 @@ func NewReceivedTaskState(signature *Signature) *TaskState {
 	}
 }
 
-// NewStartedTaskState ...
+// NewStartedTaskState returns the state of a task which is running
 func NewStartedTaskState(signature *Signature) *TaskState {
 	return &TaskState{
 		TaskUUID: signature.UUID,
@@ -66,7 +66,7 @@ func NewStartedTaskState(signature *Signature) *TaskState {
 	}
 }
 
-// NewSuccessTaskState ...
+// NewSuccessTaskState returns the state of a task which has succeeded, with its results
 func NewSuccessTaskState(signature *Signature, results []*TaskResult) *TaskState {
 	return &TaskState{
 		TaskUUID: signature.UUID,
@@ -75,7 +75,7 @@ func NewSuccessTaskState(signature *Signature, results []*TaskResult) *TaskState
 	}
 }
 
-// NewFailureTaskState ...
+// NewFailureTaskState returns the state of a task which has failed, with its error
 func NewFailureTaskState(signature *Signature, err string) *TaskState {
 	return &TaskState{
 		TaskUUID: signature.UUID,
@@ -84,7 +84,7 @@ func NewFailureTaskState(signature *Signature, err string) *TaskState {
 	}
 }
 
-// NewRetryTaskState ...
+// NewRetryTaskState returns the state of a task which will be retried
 func NewRetryTaskState(signature *Signature) *TaskState {
 	return &TaskState{
 		TaskUUID: signature.UUID,

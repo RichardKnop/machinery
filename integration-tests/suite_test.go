@@ -29,7 +29,7 @@ func (a ascendingInt64s) Less(i, j int) bool { return a[i] < a[j] }
 type Server interface {
 	GetBroker() brokersiface.Broker
 	GetConfig() *config.Config
-	RegisterTasks(namedTaskFuncs map[string]interface{}) error
+	RegisterTasks(namedTaskFuncs map[string]any) error
 	SendTaskWithContext(ctx context.Context, signature *tasks.Signature) (*result.AsyncResult, error)
 	SendTask(signature *tasks.Signature) (*result.AsyncResult, error)
 	SendChainWithContext(ctx context.Context, chain *tasks.Chain) (*result.ChainAsyncResult, error)
@@ -344,7 +344,7 @@ func testDelay(server Server, t *testing.T) {
 
 func registerTestTasks(server Server) {
 
-	tasks := map[string]interface{}{
+	tasks := map[string]any{
 		"add": func(args ...int64) (int64, error) {
 			sum := int64(0)
 			for _, arg := range args {

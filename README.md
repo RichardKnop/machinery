@@ -461,7 +461,7 @@ func DummyTask2(arg1, arg2 string) (string, string, error) {
 Before your workers can consume a task, you need to register it with the server. This is done by assigning a task a unique name:
 
 ```go
-server.RegisterTasks(map[string]interface{}{
+server.RegisterTasks(map[string]any{
   "add":      Add,
   "multiply": Multiply,
 })
@@ -515,11 +515,11 @@ A signature wraps calling arguments, execution options (such as immutability) an
 // Arg represents a single argument passed to invocation fo a task
 type Arg struct {
   Type  string
-  Value interface{}
+  Value any
 }
 
 // Headers represents the headers which should be used to direct the task
-type Headers map[string]interface{}
+type Headers map[string]any
 
 // Signature represents a single task invocation
 type Signature struct {
@@ -724,7 +724,7 @@ const (
 // TaskResult represents an actual return value of a processed task
 type TaskResult struct {
   Type  string      `bson:"type"`
-  Value interface{} `bson:"value"`
+  Value any `bson:"value"`
 }
 
 // TaskState represents a state of a task

@@ -51,7 +51,7 @@ func newTracedServer(t *testing.T) *machinery.Server {
 	broker.(eagerbroker.Mode).AssignWorker(worker)
 
 	failures := map[string]int{}
-	require.NoError(t, server.RegisterTasks(map[string]interface{}{
+	require.NoError(t, server.RegisterTasks(map[string]any{
 		"ok":       func() error { return nil },
 		"callback": func(...string) error { return nil },
 		"fail":     func() error { return errors.New("some error") },

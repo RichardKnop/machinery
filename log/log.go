@@ -14,17 +14,17 @@ import (
 //
 // Deprecated: use [SetSlog] with a custom [slog.Handler].
 type Logger interface {
-	Print(...interface{})
-	Printf(string, ...interface{})
-	Println(...interface{})
+	Print(...any)
+	Printf(string, ...any)
+	Println(...any)
 
-	Fatal(...interface{})
-	Fatalf(string, ...interface{})
-	Fatalln(...interface{})
+	Fatal(...any)
+	Fatalf(string, ...any)
+	Fatalln(...any)
 
-	Panic(...interface{})
-	Panicf(string, ...interface{})
-	Panicln(...interface{})
+	Panic(...any)
+	Panicf(string, ...any)
+	Panicln(...any)
 }
 
 // Loggers of each level.
