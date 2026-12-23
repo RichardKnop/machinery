@@ -3,6 +3,7 @@ package common
 import (
 	"errors"
 	"sync"
+	"sync/atomic"
 
 	"github.com/RichardKnop/machinery/v2/brokers/iface"
 	"github.com/RichardKnop/machinery/v2/config"
@@ -20,7 +21,7 @@ type registeredTaskNames struct {
 type Broker struct {
 	cnf                 *config.Config
 	registeredTaskNames registeredTaskNames
-	retry               bool
+	stopped             atomic.Bool
 	retryFunc           func(chan int)
 	retryStopChan       chan int
 	stopChan            chan int
@@ -30,7 +31,6 @@ type Broker struct {
 func NewBroker(cnf *config.Config) Broker {
 	return Broker{
 		cnf:           cnf,
-		retry:         true,
 		stopChan:      make(chan int),
 		retryStopChan: make(chan int),
 	}
@@ -43,7 +43,7 @@ func (b *Broker) GetConfig() *config.Config {
 
 // GetRetry ...
 func (b *Broker) GetRetry() bool {
-	return b.retry
+	return !b.stopped.Load()
 }
 
 // GetRetryFunc ...
@@ -106,7 +106,7 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 // StopConsuming is a common part of StopConsuming
 func (b *Broker) StopConsuming() {
 	// Do not retry from now on
-	b.retry = false
+	b.stopped.Store(true)
 	// Stop the retry closure earlier
 	select {
 	case b.retryStopChan <- 1:

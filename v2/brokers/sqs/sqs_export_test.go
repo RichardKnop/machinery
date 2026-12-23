@@ -121,11 +121,9 @@ func NewTestBroker(cnf *config.Config) *Broker {
 		svc = cnf.SQS.Client
 	}
 	return &Broker{
-		Broker:            common.NewBroker(cnf),
-		service:           svc,
-		processingWG:      sync.WaitGroup{},
-		receivingWG:       sync.WaitGroup{},
-		stopReceivingChan: make(chan int, 1), // buffered, so that tests can stop it in advance
+		Broker:       common.NewBroker(cnf),
+		service:      svc,
+		processingWG: sync.WaitGroup{},
 	}
 }
 
@@ -135,11 +133,9 @@ func NewTestErrorBroker() *Broker {
 
 	errSvc := new(ErrorSQS)
 	return &Broker{
-		Broker:            common.NewBroker(cnf),
-		service:           errSvc,
-		processingWG:      sync.WaitGroup{},
-		receivingWG:       sync.WaitGroup{},
-		stopReceivingChan: make(chan int),
+		Broker:       common.NewBroker(cnf),
+		service:      errSvc,
+		processingWG: sync.WaitGroup{},
 	}
 }
 
@@ -168,19 +164,7 @@ func (b *Broker) InitializePoolForTest(pool chan struct{}, concurrency int) {
 }
 
 func (b *Broker) ConsumeDeliveriesForTest(deliveries <-chan *awssqs.ReceiveMessageOutput, concurrency int, taskProcessor iface.TaskProcessor, pool chan struct{}, errorsChan chan error) (bool, error) {
-	return b.consumeDeliveries(deliveries, concurrency, taskProcessor, pool, errorsChan)
-}
-
-func (b *Broker) ContinueReceivingMessagesForTest(qURL *string, deliveries chan *awssqs.ReceiveMessageOutput) (bool, error) {
-	return b.continueReceivingMessages(qURL, deliveries)
-}
-
-func (b *Broker) StopReceivingForTest() {
-	b.stopReceiving()
-}
-
-func (b *Broker) GetStopReceivingChanForTest() chan int {
-	return b.stopReceivingChan
+	return b.consumeDeliveries(deliveries, concurrency, taskProcessor, pool, errorsChan, nil)
 }
 
 func (b *Broker) StartConsumingForTest(consumerTag string, concurrency int, taskProcessor iface.TaskProcessor) {

@@ -31,11 +31,10 @@ const (
 // There are examples on: https://docs.aws.amazon.com/sdk-for-go/v1/developer-guide/sqs-example-create-queue.html
 type Broker struct {
 	common.Broker
-	processingWG      sync.WaitGroup // use wait group to make sure task processing completes on interrupt signal
-	receivingWG       sync.WaitGroup
-	stopReceivingChan chan int
-	service           sqsiface.API
-	queueUrl          *string
+	processingWG sync.WaitGroup // use wait group to make sure task processing completes on interrupt signal
+	consumingMu  sync.RWMutex   // read locked while consuming, there can be several workers
+	service      sqsiface.API
+	queueUrl     *string
 }
 
 // New creates new Broker instance
@@ -59,6 +58,16 @@ func New(cnf *config.Config) (iface.Broker, error) {
 // StartConsuming enters a loop and waits for incoming messages. The number of tasks
 // processed at the same time is not limited if concurrency is 0.
 func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcessor iface.TaskProcessor) (bool, error) {
+	b.consumingMu.RLock()
+	defer b.consumingMu.RUnlock()
+
+	select {
+	case <-b.GetStopChan():
+		// Stopped while restarting after an error
+		return b.GetRetry(), nil
+	default:
+	}
+
 	b.Broker.StartConsuming(consumerTag, concurrency, taskProcessor)
 	qURL := b.getQueueURL(taskProcessor)
 	//save it so that it can be used later when attempting to delete task
@@ -71,53 +80,23 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 	for i := 0; i < concurrency; i++ {
 		pool <- struct{}{}
 	}
-	b.stopReceivingChan = make(chan int)
-	b.receivingWG.Add(1)
+
+	// Stop receiving as soon as consuming stops, whether because of an error or StopConsuming.
+	// Otherwise the goroutine would keep taking messages from the queue with nobody to process them.
+	stop := make(chan struct{})
+	defer func() {
+		close(stop)
+		for delivery := range deliveries {
+			b.release(delivery)
+		}
+	}()
 
 	go func() {
-		defer b.receivingWG.Done()
+		defer close(deliveries)
 
 		log.INFO.Printf("[*] Waiting for messages on queue: %s. To exit press CTRL+C\n", *qURL)
 
-		for {
-			if concurrency > 0 {
-				select {
-				// A way to stop this goroutine from b.StopConsuming
-				case <-b.stopReceivingChan:
-					close(deliveries)
-					return
-				case <-pool:
-				}
-			} else {
-				select {
-				case <-b.stopReceivingChan:
-					close(deliveries)
-					return
-				default:
-				}
-			}
-
-			output, err := b.receiveMessage(qURL)
-			if err != nil {
-				log.ERROR.Printf("Queue consume error: %s", err)
-			}
-			if err != nil || len(output.Messages) == 0 {
-				if concurrency > 0 {
-					//return back to pool right away
-					pool <- struct{}{}
-				}
-				continue
-			}
-
-			select {
-			case deliveries <- output:
-			// Nothing reads deliveries once consuming stops. The message was not deleted, so it
-			// will be received again after its visibility timeout.
-			case <-b.stopReceivingChan:
-				close(deliveries)
-				return
-			}
-		}
+		b.receive(stop, qURL, deliveries, concurrency, pool)
 	}()
 
 	if err := b.consume(deliveries, concurrency, taskProcessor, pool); err != nil {
@@ -127,17 +106,66 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 	return b.GetRetry(), nil
 }
 
+// receive sends messages from the queue to deliveries until it is told to stop.
+//
+// A request in progress is not cancelled when stopping. SQS could still assign a message to
+// it, which would then be lost until its visibility timeout expires.
+func (b *Broker) receive(stop <-chan struct{}, qURL *string, deliveries chan<- *sqs.ReceiveMessageOutput, concurrency int, pool chan struct{}) {
+	for {
+		select {
+		case <-stop:
+			return
+		default:
+		}
+
+		if concurrency > 0 {
+			select {
+			case <-stop:
+				return
+			case <-pool:
+			}
+		}
+
+		output, err := b.receiveMessage(qURL)
+		if err != nil {
+			log.ERROR.Printf("Queue consume error: %s", err)
+		}
+		if err != nil || len(output.Messages) == 0 {
+			if concurrency > 0 {
+				//return back to pool right away
+				pool <- struct{}{}
+			}
+			continue
+		}
+
+		// Always read, StartConsuming releases messages received after consuming has stopped
+		deliveries <- output
+	}
+}
+
+// release makes a message which is not going to be processed available to other consumers
+// straight away, instead of after its visibility timeout
+func (b *Broker) release(delivery *sqs.ReceiveMessageOutput) {
+	_, err := b.service.ChangeMessageVisibility(context.TODO(), &sqs.ChangeMessageVisibilityInput{
+		QueueUrl:          b.defaultQueueURL(),
+		ReceiptHandle:     delivery.Messages[0].ReceiptHandle,
+		VisibilityTimeout: 0,
+	})
+	if err != nil {
+		log.ERROR.Printf("Error when releasing a message: %s", err)
+	}
+}
+
 // StopConsuming quits the loop
 func (b *Broker) StopConsuming() {
 	b.Broker.StopConsuming()
 
-	b.stopReceiving()
+	// Waiting for consuming and receiving to have stopped, no more tasks are started after that
+	b.consumingMu.Lock()
+	defer b.consumingMu.Unlock()
 
 	// Waiting for any tasks being processed to finish
 	b.processingWG.Wait()
-
-	// Waiting for the receiving goroutine to have stopped
-	b.receivingWG.Wait()
 }
 
 // Publish places a new message on the default queue
@@ -200,8 +228,12 @@ func (b *Broker) consume(deliveries <-chan *sqs.ReceiveMessageOutput, concurrenc
 
 	errorsChan := make(chan error)
 
+	// Only the first error is returned, tasks failing after that must not wait for it to be read
+	done := make(chan struct{})
+	defer close(done)
+
 	for {
-		whetherContinue, err := b.consumeDeliveries(deliveries, concurrency, taskProcessor, pool, errorsChan)
+		whetherContinue, err := b.consumeDeliveries(deliveries, concurrency, taskProcessor, pool, errorsChan, done)
 		if err != nil {
 			return err
 		}
@@ -328,7 +360,7 @@ func (b *Broker) initializePool(pool chan struct{}, concurrency int) {
 }
 
 // consumeDeliveries is a method consuming deliveries from deliveries channel
-func (b *Broker) consumeDeliveries(deliveries <-chan *sqs.ReceiveMessageOutput, concurrency int, taskProcessor iface.TaskProcessor, pool chan struct{}, errorsChan chan error) (bool, error) {
+func (b *Broker) consumeDeliveries(deliveries <-chan *sqs.ReceiveMessageOutput, concurrency int, taskProcessor iface.TaskProcessor, pool chan struct{}, errorsChan chan error, done <-chan struct{}) (bool, error) {
 	select {
 	case err := <-errorsChan:
 		return false, err
@@ -341,7 +373,11 @@ func (b *Broker) consumeDeliveries(deliveries <-chan *sqs.ReceiveMessageOutput, 
 		go func() {
 
 			if err := b.consumeOne(d, taskProcessor); err != nil {
-				errorsChan <- err
+				select {
+				case errorsChan <- err:
+				case <-done:
+					log.ERROR.Printf("Error when consuming a task: %s", err)
+				}
 			}
 
 			b.processingWG.Done()
@@ -353,25 +389,6 @@ func (b *Broker) consumeDeliveries(deliveries <-chan *sqs.ReceiveMessageOutput, 
 		}()
 	case <-b.GetStopChan():
 		return false, nil
-	}
-	return true, nil
-}
-
-// continueReceivingMessages is a method returns a continue signal
-func (b *Broker) continueReceivingMessages(qURL *string, deliveries chan *sqs.ReceiveMessageOutput) (bool, error) {
-	select {
-	// A way to stop this goroutine from b.StopConsuming
-	case <-b.stopReceivingChan:
-		return false, nil
-	default:
-		output, err := b.receiveMessage(qURL)
-		if err != nil {
-			return true, err
-		}
-		if len(output.Messages) == 0 {
-			return true, nil
-		}
-		go func() { deliveries <- output }()
 	}
 	return true, nil
 }
@@ -391,10 +408,6 @@ func (b *Broker) visibilityHeartbeat(delivery *sqs.ReceiveMessageOutput, notify 
 				ticker.Stop()
 
 				return
-			case <-b.stopReceivingChan:
-				ticker.Stop()
-
-				return
 			case <-ticker.C:
 				// Extend the delivery visibility timeout
 				_, err := b.service.ChangeMessageVisibility(context.TODO(), &sqs.ChangeMessageVisibilityInput{
@@ -408,12 +421,6 @@ func (b *Broker) visibilityHeartbeat(delivery *sqs.ReceiveMessageOutput, notify 
 			}
 		}
 	}()
-}
-
-// stopReceiving is a method sending a signal to stopReceivingChan
-func (b *Broker) stopReceiving() {
-	// Stop the receiving goroutine
-	b.stopReceivingChan <- 1
 }
 
 // getQueueURL is a method returns that returns queueURL first by checking if custom queue was set and usign it
