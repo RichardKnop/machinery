@@ -24,32 +24,34 @@ import (
 	eagerlock "github.com/RichardKnop/machinery/v2/locks/eager"
 )
 
+// allBackends has a function creating each result backend which stores results
+var allBackends = map[string]func(t *testing.T, cnf *config.Config) (backendsiface.Backend, error){
+	"amqp": func(t *testing.T, cnf *config.Config) (backendsiface.Backend, error) {
+		cnf.ResultBackend = testenv.RabbitMQ(t)
+		return amqpbackend.New(cnf), nil
+	},
+	"dynamodb": func(t *testing.T, cnf *config.Config) (backendsiface.Backend, error) {
+		cnf.DynamoDB = setupDynamoDB(t)
+		return dynamodbbackend.New(cnf)
+	},
+	"memcache": func(t *testing.T, cnf *config.Config) (backendsiface.Backend, error) {
+		return memcachebackend.New(cnf, []string{testenv.Memcached(t)}), nil
+	},
+	"mongodb": func(t *testing.T, cnf *config.Config) (backendsiface.Backend, error) {
+		cnf.ResultBackend = testenv.MongoDB(t)
+		return mongobackend.New(cnf)
+	},
+	"redis (redigo)": func(t *testing.T, cnf *config.Config) (backendsiface.Backend, error) {
+		return redisbackend.New(cnf, testenv.Redis(t), "", "", "", 0), nil
+	},
+	"redis (go-redis)": func(t *testing.T, cnf *config.Config) (backendsiface.Backend, error) {
+		return redisbackend.NewGR(cnf, []string{testenv.Redis(t)}, 0), nil
+	},
+}
+
 // Tasks of a group often finish at the same time, so several of them try to trigger the chord
 func TestChordsTriggeredOnce(t *testing.T) {
-	backends := map[string]func(t *testing.T, cnf *config.Config) (backendsiface.Backend, error){
-		"amqp": func(t *testing.T, cnf *config.Config) (backendsiface.Backend, error) {
-			cnf.ResultBackend = testenv.RabbitMQ(t)
-			return amqpbackend.New(cnf), nil
-		},
-		"dynamodb": func(t *testing.T, cnf *config.Config) (backendsiface.Backend, error) {
-			cnf.DynamoDB = setupDynamoDB(t)
-			return dynamodbbackend.New(cnf)
-		},
-		"memcache": func(t *testing.T, cnf *config.Config) (backendsiface.Backend, error) {
-			return memcachebackend.New(cnf, []string{testenv.Memcached(t)}), nil
-		},
-		"mongodb": func(t *testing.T, cnf *config.Config) (backendsiface.Backend, error) {
-			cnf.ResultBackend = testenv.MongoDB(t)
-			return mongobackend.New(cnf)
-		},
-		"redis (redigo)": func(t *testing.T, cnf *config.Config) (backendsiface.Backend, error) {
-			return redisbackend.New(cnf, testenv.Redis(t), "", "", "", 0), nil
-		},
-		"redis (go-redis)": func(t *testing.T, cnf *config.Config) (backendsiface.Backend, error) {
-			return redisbackend.NewGR(cnf, []string{testenv.Redis(t)}, 0), nil
-		},
-	}
-	for name, newBackend := range backends {
+	for name, newBackend := range allBackends {
 		t.Run(name, func(t *testing.T) {
 			testChordsTriggeredOnce(t, newBackend)
 		})

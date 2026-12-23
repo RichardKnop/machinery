@@ -195,6 +195,9 @@ func (b *Backend) GetState(taskUUID string) (*tasks.TaskState, error) {
 	if err != nil {
 		return nil, err
 	}
+	if result != nil && len(result.Item) == 0 {
+		return nil, fmt.Errorf("Task not found: %s", taskUUID)
+	}
 	return b.unmarshalTaskStateGetItemResult(result)
 }
 
