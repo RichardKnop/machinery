@@ -246,7 +246,8 @@ func (b *Backend) SetStateFailure(signature *tasks.Signature, err string) error 
 }
 
 // GetState returns the latest task state. It will only return the status once
-// as the message will get consumed and removed from the queue.
+// as the message will get consumed and removed from the queue. The queue is deleted after
+// reading the state of a completed task.
 func (b *Backend) GetState(taskUUID string) (*tasks.TaskState, error) {
 	declareQueueArgs := amqp.Table{
 		// Time in milliseconds
@@ -295,6 +296,13 @@ func (b *Backend) GetState(taskUUID string) (*tasks.TaskState, error) {
 	if err := decoder.Decode(state); err != nil {
 		log.Error("Failed to unmarshal a task state", "task_uuid", taskUUID, "message", string(d.Body), "error", err)
 		return nil, err
+	}
+
+	// This is the last state, so the queue is not needed any more
+	if state.IsCompleted() {
+		if err := b.DeleteQueue(channel, taskUUID); err != nil {
+			log.Warn("Failed to delete the queue of a task state", "task_uuid", taskUUID, "error", err)
+		}
 	}
 
 	return state, nil

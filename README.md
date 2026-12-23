@@ -718,7 +718,7 @@ const (
 )
 ```
 
-> When using AMQP as a result backend, task states will be persisted in separate queues for each task. Although RabbitMQ can scale up to thousands of queues, it is strongly advised to use a better suited result backend (e.g. Memcache) when you are expecting to run a large number of parallel tasks.
+> When using AMQP as a result backend, task states will be persisted in separate queues for each task. The queue is deleted once the final state has been read, or when results expire. Although RabbitMQ can scale up to thousands of queues, it is strongly advised to use a better suited result backend (e.g. Memcache) when you are expecting to run a large number of parallel tasks.
 
 ```go
 // TaskResult represents an actual return value of a processed task
