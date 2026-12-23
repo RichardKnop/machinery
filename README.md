@@ -323,29 +323,25 @@ See `RedisConfig` in the [config](/config/config.go) package.
 
 ### Custom Logger
 
-You can define a custom logger by implementing the following interface:
+Logs are written using the default logger of [`log/slog`](https://pkg.go.dev/log/slog), so they follow the configuration of your application. For example, to write all logs as JSON, including debug logs:
 
 ```go
-type Interface interface {
-  Print(...interface{})
-  Printf(string, ...interface{})
-  Println(...interface{})
-
-  Fatal(...interface{})
-  Fatalf(string, ...interface{})
-  Fatalln(...interface{})
-
-  Panic(...interface{})
-  Panicf(string, ...interface{})
-  Panicln(...interface{})
-}
+slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug})))
 ```
 
-Then just set the logger in your setup code by calling `Set` function exported by `github.com/RichardKnop/machinery/v2/log` package:
+To use another `*slog.Logger` for Machinery only, call `SetSlog` of the `github.com/RichardKnop/machinery/v2/log` package:
+
+```go
+log.SetSlog(logger.With("component", "machinery"))
+```
+
+Other logging libraries can be used with a `slog` handler, for example [`zapslog`](https://pkg.go.dev/go.uber.org/zap/exp/zapslog) for `zap`. You can also implement the [`Logger`](https://pkg.go.dev/github.com/RichardKnop/machinery/v2/log#Logger) interface, which `*log.Logger` of the standard library does too, and set it for all levels:
 
 ```go
 log.Set(myCustomLogger)
 ```
+
+`SetDebug`, `SetInfo`, `SetWarning`, `SetError` and `SetFatal` set it for a single level.
 
 ### Server
 
