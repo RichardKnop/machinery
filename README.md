@@ -1189,7 +1189,7 @@ Integration tests live in a separate Go module in the `integration-tests` direct
 
 ```sh
 cd integration-tests
-go test ./v2 -run TestAmqpAmqp -v
+go test . -run TestAmqpAmqp -v
 ```
 
 #### Linting
