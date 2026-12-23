@@ -113,3 +113,33 @@ func TestAmqpPublishWithCustomRoutingKey(t *testing.T) {
 	sendTask(t, server, byName)
 	waitForMessages(t, channel, cnf.DefaultQueue, 2)
 }
+
+func TestAmqpDelayedTasksKeepPriority(t *testing.T) {
+	for _, delayedQueue := range []string{"", "delayed"} {
+		t.Run("delayed queue "+delayedQueue, func(t *testing.T) {
+			server, channel := setupAMQPPublish(t)
+			cnf := server.GetConfig()
+			cnf.AMQP.QueueDeclareArgs = config.QueueDeclareArgs{"x-max-priority": 10}
+			if delayedQueue != "" {
+				cnf.AMQP.DelayedQueue = t.Name() + "_" + delayedQueue
+			}
+
+			for _, priority := range []uint8{1, 9} {
+				task := newDelayTask(time.Now().UTC().Add(200 * time.Millisecond))
+				task.Priority = priority
+				sendTask(t, server, task)
+			}
+			waitForMessages(t, channel, cnf.DefaultQueue, 2)
+
+			for _, expected := range []uint8{9, 1} {
+				message, ok, err := channel.Get(cnf.DefaultQueue, true)
+				if err != nil || !ok {
+					t.Fatalf("no message received, error: %v", err)
+				}
+				if message.Priority != expected {
+					t.Errorf("priority is %d, expected %d", message.Priority, expected)
+				}
+			}
+		})
+	}
+}

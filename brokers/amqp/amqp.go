@@ -422,6 +422,7 @@ func (b *Broker) delay(signature *tasks.Signature, delayMs int64) error {
 		ContentType:  "application/json",
 		Body:         message,
 		DeliveryMode: amqp.Persistent,
+		Priority:     signature.Priority, // kept when the message is moved to the proper queue
 		Expiration:   fmt.Sprint(delayMs),
 	}
 
@@ -449,6 +450,7 @@ func (b *Broker) delay(signature *tasks.Signature, delayMs int64) error {
 			ContentType:  "application/json",
 			Body:         message,
 			DeliveryMode: amqp.Persistent,
+			Priority:     signature.Priority,
 		}
 	}
 
