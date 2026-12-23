@@ -3,6 +3,7 @@ package utils
 import (
 	"errors"
 	"reflect"
+	"time"
 )
 
 var (
@@ -10,6 +11,8 @@ var (
 	ErrNoPointer       = errors.New("must be interface")
 	ErrInvalidArgument = errors.New("invalid arguments")
 )
+
+var timeType = reflect.TypeOf(time.Time{})
 
 func deepCopy(dst, src reflect.Value) {
 	switch src.Kind() {
@@ -44,6 +47,11 @@ func deepCopy(dst, src reflect.Value) {
 		}
 	case reflect.Struct:
 		typeSrc := src.Type()
+		if typeSrc == timeType {
+			// Its fields are not exported, and it is safe to copy
+			dst.Set(src)
+			return
+		}
 		for i := 0; i < src.NumField(); i++ {
 			value := src.Field(i)
 			tag := typeSrc.Field(i).Tag
