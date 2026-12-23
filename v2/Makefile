@@ -1,4 +1,4 @@
-.PHONY: fmt lint golint test test-with-coverage ci
+.PHONY: fmt lint golint test test-with-coverage
 # TODO: When Go 1.9 is released vendor folder should be ignored automatically
 PACKAGES=`go list ./... | grep -v vendor | grep -v mocks`
 
@@ -33,6 +33,3 @@ test-with-coverage:
 	done; \
 	[ -z "$$TEST_FAILED" ]
 	#go tool cover -html=coverage-all.out
-
-ci:
-	bash -c 'docker-compose -f docker-compose.test.yml -p machinery_ci up --build --abort-on-container-exit --exit-code-from sut'
