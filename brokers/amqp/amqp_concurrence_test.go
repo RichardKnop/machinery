@@ -2,6 +2,7 @@ package amqp
 
 import (
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -48,7 +49,7 @@ func TestConsume(t *testing.T) {
 		}()
 
 		go func() {
-			err := broker.consume(deliveries, 2, processor, closeChan)
+			err := broker.consume(deliveries, 2, processor, closeChan, new(sync.WaitGroup))
 			if err != nil {
 				errChan <- err
 			}
