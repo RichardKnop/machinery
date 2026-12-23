@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/RichardKnop/machinery/v2"
+	"github.com/RichardKnop/machinery/v2/brokers/errs"
 	"github.com/RichardKnop/machinery/v2/config"
 	"github.com/RichardKnop/machinery/v2/tasks"
 
@@ -86,4 +87,67 @@ func TestRetryCount(t *testing.T) {
 			assert.Equal(t, tc.expected, state.State)
 		})
 	}
+}
+
+func TestTaskHandlers(t *testing.T) {
+	t.Parallel()
+
+	for name, taskErr := range map[string]error{"success": nil, "failure": errors.New("failed")} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			broker := eagerbroker.New()
+			server := machinery.NewServer(&config.Config{}, broker, eagerbackend.New(), eagerlock.New())
+			worker := server.NewWorker("worker", 1)
+			broker.(eagerbroker.Mode).AssignWorker(worker)
+
+			var calls []string
+			worker.SetPreTaskHandler(func(s *tasks.Signature) { calls = append(calls, "pre "+s.UUID) })
+			worker.SetPostTaskHandler(func(s *tasks.Signature) { calls = append(calls, "post "+s.UUID) })
+			worker.SetErrorHandler(func(err error) { calls = append(calls, "error "+err.Error()) })
+			require.NoError(t, server.RegisterTask("task", func() error {
+				calls = append(calls, "task")
+				return taskErr
+			}))
+
+			_, err := server.SendTask(&tasks.Signature{UUID: "uuid", Name: "task"})
+			require.NoError(t, err)
+
+			expected := []string{"pre uuid", "task", "post uuid"}
+			if taskErr != nil {
+				expected = []string{"pre uuid", "task", "error failed", "post uuid"}
+			}
+			assert.Equal(t, expected, calls)
+		})
+	}
+}
+
+func TestErrorCallbacks(t *testing.T) {
+	t.Parallel()
+
+	server, recorded := newRecordingServer(t, eagerlock.New())
+	require.NoError(t, server.RegisterTask("fail", func() error { return errors.New("failed") }))
+
+	_, err := server.SendTask(&tasks.Signature{
+		Name:      "fail",
+		OnSuccess: []*tasks.Signature{record("success")},
+		OnError:   []*tasks.Signature{{Name: "unknown"}, record(" first"), record(" second")},
+	})
+	require.NoError(t, err)
+
+	assert.Equal(t, "failed first", receive(t, recorded))
+	assert.Equal(t, "failed second", receive(t, recorded))
+	assert.Empty(t, recorded)
+}
+
+func TestStopTaskDeletionOnError(t *testing.T) {
+	t.Parallel()
+
+	server, _ := newRecordingServer(t, eagerlock.New())
+	require.NoError(t, server.RegisterTask("fail", func() error { return errors.New("failed") }))
+	worker := server.NewWorker("worker", 1)
+
+	assert.NoError(t, worker.Process(&tasks.Signature{Name: "fail"}))
+	assert.Equal(t, errs.ErrStopTaskDeletion, worker.Process(&tasks.Signature{Name: "fail", StopTaskDeletionOnError: true}))
+	assert.NoError(t, worker.Process(&tasks.Signature{Name: "record", StopTaskDeletionOnError: true}))
 }
