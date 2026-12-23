@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -148,35 +147,76 @@ func (b *Backend) SetStateRetry(signature *tasks.Signature) error {
 
 // SetStateSuccess updates task state to SUCCESS
 func (b *Backend) SetStateSuccess(signature *tasks.Signature, results []*tasks.TaskResult) error {
-	decodedResults := b.decodeResults(results)
 	update := bson.M{
 		"state":     tasks.StateSuccess,
-		"results":   decodedResults,
+		"results":   encodeResults(results),
 		"delete_at": time.Now().Add(time.Duration(b.GetConfig().ResultsExpireIn) * time.Second),
 	}
 	return b.updateState(signature, update)
 }
 
-// decodeResults detects & decodes json strings in TaskResult.Value and returns a new slice
-func (b *Backend) decodeResults(results []*tasks.TaskResult) []*tasks.TaskResult {
-	l := len(results)
-	jsonResults := make([]*tasks.TaskResult, l)
+// jsonType is the type of stored results which are documents
+const jsonType = "json"
+
+// storedResult is how results are stored
+type storedResult struct {
+	Type  string      `bson:"type"`
+	Value interface{} `bson:"value"`
+	// Raw is the original string if the value is a document. Results stored by v2.1.0 or older
+	// do not have it.
+	Raw string `bson:"raw,omitempty"`
+}
+
+// encodeResults converts strings containing a JSON object to documents, so their fields can be
+// used in queries
+func encodeResults(results []*tasks.TaskResult) []storedResult {
+	stored := make([]storedResult, len(results))
 	for i, result := range results {
-		jsonResult := new(bson.M)
-		resultType := reflect.TypeOf(result.Value).Kind()
-		if resultType == reflect.String {
-			err := json.NewDecoder(strings.NewReader(result.Value.(string))).Decode(&jsonResult)
-			if err == nil {
-				jsonResults[i] = &tasks.TaskResult{
-					Type:  "json",
-					Value: jsonResult,
-				}
-				continue
-			}
+		stored[i] = storedResult{Type: result.Type, Value: result.Value}
+
+		value, ok := result.Value.(string)
+		if !ok {
+			continue
 		}
-		jsonResults[i] = result
+		var document bson.M
+		if err := json.Unmarshal([]byte(value), &document); err == nil && document != nil {
+			stored[i] = storedResult{Type: jsonType, Value: document, Raw: value}
+		}
 	}
-	return jsonResults
+	return stored
+}
+
+// decodeState reads a task state using the decode function of the driver
+func decodeState(decode func(interface{}) error) (*tasks.TaskState, error) {
+	state := new(tasks.TaskState)
+	if err := decode(state); err != nil {
+		return nil, err
+	}
+	var stored struct {
+		Results []storedResult `bson:"results"`
+	}
+	if err := decode(&stored); err != nil {
+		return nil, err
+	}
+
+	for i, result := range state.Results {
+		if binary, ok := result.Value.(bson.Binary); ok {
+			result.Value = binary.Data
+		}
+		if result.Type != jsonType {
+			continue
+		}
+
+		result.Type, result.Value = "string", stored.Results[i].Raw
+		if result.Value == "" {
+			value, err := json.Marshal(stored.Results[i].Value)
+			if err != nil {
+				return nil, fmt.Errorf("Encode result of task %s as JSON error: %w", state.TaskUUID, err)
+			}
+			result.Value = string(value)
+		}
+	}
+	return state, nil
 }
 
 // SetStateFailure updates task state to FAILURE
@@ -191,28 +231,12 @@ func (b *Backend) SetStateFailure(signature *tasks.Signature, err string) error 
 
 // GetState returns the latest task state
 func (b *Backend) GetState(taskUUID string) (*tasks.TaskState, error) {
-	state := &tasks.TaskState{}
 	collection, err := b.tasksCollection()
 	if err != nil {
 		return nil, err
 	}
 
-	err = collection.FindOne(context.Background(), bson.M{"_id": taskUUID}).Decode(state)
-
-	if err != nil {
-		return nil, err
-	}
-	decodeBinaryResults(state)
-	return state, nil
-}
-
-// decodeBinaryResults converts results of type []byte from the type used by the driver
-func decodeBinaryResults(state *tasks.TaskState) {
-	for _, result := range state.Results {
-		if binary, ok := result.Value.(bson.Binary); ok {
-			result.Value = binary.Data
-		}
-	}
+	return decodeState(collection.FindOne(context.Background(), bson.M{"_id": taskUUID}).Decode)
 }
 
 // PurgeState deletes stored task state
@@ -269,11 +293,10 @@ func (b *Backend) getStates(taskUUIDs ...string) ([]*tasks.TaskState, error) {
 	defer cur.Close(context.Background())
 
 	for cur.Next(context.Background()) {
-		state := &tasks.TaskState{}
-		if err := cur.Decode(state); err != nil {
+		state, err := decodeState(cur.Decode)
+		if err != nil {
 			return nil, err
 		}
-		decodeBinaryResults(state)
 		states = append(states, state)
 	}
 	if err := cur.Err(); err != nil {
