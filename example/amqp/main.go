@@ -18,7 +18,6 @@ import (
 	amqpbackend "github.com/RichardKnop/machinery/v2/backends/amqp"
 	amqpbroker "github.com/RichardKnop/machinery/v2/brokers/amqp"
 	exampletasks "github.com/RichardKnop/machinery/v2/example/tasks"
-	"github.com/RichardKnop/machinery/v2/example/tracers"
 	eagerlock "github.com/RichardKnop/machinery/v2/locks/eager"
 	"github.com/opentracing/opentracing-go"
 	opentracinglog "github.com/opentracing/opentracing-go/log"
@@ -103,12 +102,6 @@ func startServer() (*machinery.Server, error) {
 func worker() error {
 	consumerTag := "machinery_worker"
 
-	cleanup, err := tracers.SetupTracer(consumerTag)
-	if err != nil {
-		log.FATAL.Fatalln("Unable to instantiate a tracer:", err)
-	}
-	defer cleanup()
-
 	server, err := startServer()
 	if err != nil {
 		return err
@@ -140,12 +133,6 @@ func worker() error {
 }
 
 func send() error {
-	cleanup, err := tracers.SetupTracer("sender")
-	if err != nil {
-		log.FATAL.Fatalln("Unable to instantiate a tracer:", err)
-	}
-	defer cleanup()
-
 	server, err := startServer()
 	if err != nil {
 		return err
