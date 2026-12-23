@@ -295,15 +295,10 @@ func (b *Broker) consume(deliveries <-chan amqp.Delivery, concurrency int, taskP
 		}
 	}()
 
-	// make channel with a capacity makes it become a buffered channel so that a worker which wants to
-	// push an error to `errorsChan` doesn't need to be blocked while the for-loop is blocked waiting
-	// a worker, that is, it avoids a possible deadlock
+	// Only the first error is returned. It stays in the channel until it is read, so tasks
+	// failing after that never have to wait. They would keep their place in the pool, which
+	// the loop below may be waiting for.
 	errorsChan := make(chan error, 1)
-
-	// Only the first error is returned, tasks failing after that must not wait for it to be read.
-	// Otherwise StopConsuming would wait for them forever.
-	done := make(chan struct{})
-	defer close(done)
 
 	for {
 		select {
@@ -336,7 +331,7 @@ func (b *Broker) consume(deliveries <-chan amqp.Delivery, concurrency int, taskP
 				if err := b.consumeOne(d, taskProcessor, true); err != nil {
 					select {
 					case errorsChan <- err:
-					case <-done:
+					default:
 						log.ERROR.Printf("Error when consuming a task: %s", err)
 					}
 				}

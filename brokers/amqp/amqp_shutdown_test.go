@@ -62,6 +62,24 @@ func TestStopConsumingAfterSimultaneousErrors(t *testing.T) {
 	}
 }
 
+func TestConsumeManyErrors(t *testing.T) {
+	// Repeated because the order in which errors and deliveries are handled is random
+	for i := 0; i < 50; i++ {
+		for _, concurrency := range []int{0, 1, 2, 4} {
+			broker := New(&config.Config{}).(*Broker)
+			deliveries := make(chan amqp.Delivery, 50)
+			for j := 0; j < cap(deliveries); j++ {
+				deliveries <- amqp.Delivery{} // empty messages are errors
+			}
+
+			requireReturns(t, "consume", func() {
+				assert.Error(t, broker.consume(deliveries, concurrency, doNothingProcessor{}, nil))
+			})
+			requireReturns(t, "StopConsuming", broker.StopConsuming)
+		}
+	}
+}
+
 func TestConsumeConnectionLost(t *testing.T) {
 	broker := New(&config.Config{}).(*Broker)
 	deliveries := make(chan amqp.Delivery)
