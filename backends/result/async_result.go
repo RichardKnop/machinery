@@ -203,18 +203,21 @@ func (chainAsyncResult *ChainAsyncResult) GetWithTimeout(timeoutDuration, sleepD
 			return nil, ErrTimeoutReached
 		default:
 
-			for _, asyncResult := range chainAsyncResult.asyncResults {
+			for i, asyncResult := range chainAsyncResult.asyncResults {
 				_, err = asyncResult.Touch()
 				if err != nil {
+					readRemainingStates(chainAsyncResult.asyncResults[:i])
 					return nil, err
 				}
 			}
 
 			results, err = lastResult.Touch()
 			if err != nil {
+				readRemainingStates(chainAsyncResult.asyncResults[:ln-1])
 				return nil, err
 			}
 			if results != nil {
+				readRemainingStates(chainAsyncResult.asyncResults[:ln-1])
 				return results, err
 			}
 			time.Sleep(sleepDuration)
@@ -248,12 +251,29 @@ func (chordAsyncResult *ChordAsyncResult) GetWithTimeout(timeoutDuration, sleepD
 
 			results, err = chordAsyncResult.chordAsyncResult.Touch()
 			if err != nil {
+				readRemainingStates(chordAsyncResult.groupAsyncResults)
 				return nil, err
 			}
 			if results != nil {
+				readRemainingStates(chordAsyncResult.groupAsyncResults)
 				return results, err
 			}
 			time.Sleep(sleepDuration)
+		}
+	}
+}
+
+// readRemainingStates reads the states of tasks which have completed before the last task of a
+// workflow. The AMQP backend returns states one by one, and only deletes the queue of a task
+// after returning the last one.
+func readRemainingStates(asyncResults []*AsyncResult) {
+	for _, asyncResult := range asyncResults {
+		for !asyncResult.taskState.IsCompleted() {
+			// The state always changes unless there is nothing more to read
+			previous := asyncResult.taskState.State
+			if asyncResult.GetState().State == previous {
+				break
+			}
 		}
 	}
 }
