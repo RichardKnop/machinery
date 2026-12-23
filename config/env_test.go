@@ -42,3 +42,24 @@ func TestNewFromEnvironment(t *testing.T) {
 	assert.Equal(t, "png", cnf.AMQP.QueueBindingArgs["image-type"])
 	assert.Equal(t, 123, cnf.AMQP.PrefetchCount)
 }
+
+func TestMultipleBrokerSeparatorFromEnvironment(t *testing.T) {
+	for name, tc := range map[string]struct {
+		env      map[string]string
+		expected string
+	}{
+		"not set":  {nil, ""},
+		"name":     {map[string]string{"MULTIPLE_BROKER_SEPARATOR": ";"}, ";"},
+		"old name": {map[string]string{"MULTIPLE_BROKEN_SEPARATOR": ","}, ","},
+		"both":     {map[string]string{"MULTIPLE_BROKER_SEPARATOR": ";", "MULTIPLE_BROKEN_SEPARATOR": ","}, ";"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for key, value := range tc.env {
+				t.Setenv(key, value)
+			}
+			cnf, err := config.NewFromEnvironment()
+			assert.NoError(t, err)
+			assert.Equal(t, tc.expected, cnf.MultipleBrokerSeparator)
+		})
+	}
+}
