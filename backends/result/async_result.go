@@ -240,15 +240,15 @@ func (chordAsyncResult *ChordAsyncResult) GetWithTimeout(timeoutDuration, sleepD
 			return nil, ErrTimeoutReached
 		default:
 			for _, asyncResult := range chordAsyncResult.groupAsyncResults {
-				_, errcur := asyncResult.Touch()
-				if errcur != nil {
+				_, err = asyncResult.Touch()
+				if err != nil {
 					return nil, err
 				}
 			}
 
 			results, err = chordAsyncResult.chordAsyncResult.Touch()
 			if err != nil {
-				return nil, nil
+				return nil, err
 			}
 			if results != nil {
 				return results, err
