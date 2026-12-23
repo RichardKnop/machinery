@@ -16,10 +16,9 @@ There will be two tables required now(2018-01-12):
 ```yaml
 broker: 'https://sqs.us-west-1.amazonaws.com/123456789012'
 default_queue: machinery-queue
-result_backend: 'https://dynamodb.us-west-1.amazonaws.com/123456789012'
 results_expire_in: 3600
 dynamodb:
   task_states_table: 'task_states'
   group_metas_table: 'group_metas'
 ```
-Then DynamoDB will be used as a result backend.
+Then create the backend using `github.com/RichardKnop/machinery/v2/backends/dynamodb`, and pass it to `machinery.NewServer`.

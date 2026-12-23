@@ -1,27 +1,25 @@
 [1]: https://raw.githubusercontent.com/RichardKnop/assets/master/machinery/example_worker.png
 [2]: https://raw.githubusercontent.com/RichardKnop/assets/master/machinery/example_worker_receives_tasks.png
-[3]: http://patreon_public_assets.s3.amazonaws.com/sized/becomeAPatronBanner.png
 
 ## Machinery
 
 Machinery is an asynchronous task queue/job queue based on distributed message passing.
 
 [![CI](https://github.com/RichardKnop/machinery/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/RichardKnop/machinery/actions/workflows/ci.yml)
-[![Donate Bitcoin](https://img.shields.io/badge/donate-bitcoin-orange.svg)](https://richardknop.github.io/donate/)
+[![Donate Bitcoin](https://img.shields.io/badge/donate-bitcoin-orange.svg)](https://richardknop.com/#donate)
 
 ---
 
 * [First Steps](#first-steps)
 * [Configuration](#configuration)
-  * [Lock](#lock)
-  * [Broker](#broker)
+  * [Brokers](#brokers)
+  * [Result Backends](#result-backends)
+  * [Locks](#locks)
+  * [Eager Mode](#eager-mode)
   * [DefaultQueue](#defaultqueue)
-  * [ResultBackend](#resultbackend)
   * [ResultsExpireIn](#resultsexpirein)
-  * [AMQP](#amqp-2)
-  * [DynamoDB](#dynamodb)
-  * [Redis](#redis-2)
-  * [GCPPubSub](#gcppubsub)
+  * [AMQP Settings](#amqp-settings)
+  * [Redis Settings](#redis-settings)
 * [Custom Logger](#custom-logger)
 * [Server](#server)
 * [Workers](#workers)
@@ -34,6 +32,7 @@ Machinery is an asynchronous task queue/job queue based on distributed message p
   * [Retry Tasks](#retry-tasks)
   * [Get Pending Tasks](#get-pending-tasks)
   * [Keeping Results](#keeping-results)
+  * [Error Handling](#error-handling)
 * [Workflows](#workflows)
   * [Groups](#groups)
   * [Chords](#chords)
@@ -43,9 +42,9 @@ Machinery is an asynchronous task queue/job queue based on distributed message p
   * [Periodic Groups](#periodic-groups)
   * [Periodic Chains](#periodic-chains)
   * [Periodic Chords](#periodic-chords)
+* [Upgrading](#upgrading)
+  * [From v2.0.16 or older](#from-v2016-or-older)
 * [Development](#development)
-  * [Requirements](#requirements)
-  * [Dependencies](#dependencies)
   * [Testing](#testing)
 
 ### First Steps
@@ -56,20 +55,18 @@ To install machinery:
 go get github.com/RichardKnop/machinery/v2
 ```
 
-Machinery v1 is no longer maintained and does not receive security fixes. Its code was removed from the master branch, but all of its releases remain available. The last one is `v1.10.8`:
+Go 1.26 or newer is required. If you are upgrading, see [Upgrading](#upgrading).
 
-```sh
-go get github.com/RichardKnop/machinery@v1.10.8
-```
+> **Still using v1?** It is no longer maintained and its code is not in the master branch anymore, but it keeps working if your project uses a release instead of master: `go get github.com/RichardKnop/machinery@v1.10.8`
 
 First, you will need to define some tasks. Look at sample tasks in `example/tasks/tasks.go` to see a few examples.
 
 Second, you will need to launch a worker process with one of these commands:
 
 ```sh
-go run example/amqp/main.go worker
-go run example/redigo/main.go worker // Redis with redigo driver
-go run example/go-redis/main.go worker // Redis with Go Redis driver
+go run ./example/amqp worker
+go run ./example/redigo worker    # Redis with redigo driver
+go run ./example/go-redis worker  # Redis with Go Redis driver
 ```
 
 ![Example worker][1]
@@ -77,9 +74,9 @@ go run example/go-redis/main.go worker // Redis with Go Redis driver
 Finally, once you have a worker running and waiting for tasks to consume, send some tasks with one of these commands:
 
 ```sh
-go run example/amqp/main.go send
-go run example/redigo/main.go send // Redis with redigo driver
-go run example/go-redis/main.go send // Redis with Go Redis driver
+go run ./example/amqp send
+go run ./example/redigo send    # Redis with redigo driver
+go run ./example/go-redis send  # Redis with Go Redis driver
 ```
 
 You will be able to see the tasks being processed asynchronously by the worker:
@@ -102,233 +99,227 @@ cnf, err := config.NewFromYaml("config.yml", true)
 
 Second boolean flag enables live reloading of configuration every 10 seconds. Use `false` to disable live reloading.
 
-Machinery configuration is encapsulated by a `Config` struct and injected as a dependency to objects that need it.
+The configuration is passed to the constructors of the broker, the result backend and the server. Only AMQP, AWS SQS and MongoDB are located using the `Broker` and `ResultBackend` URLs of the configuration. The others take their address as arguments of their constructor.
 
-#### Lock
+#### Brokers
 
-##### Redis
+A broker delivers tasks to workers. These are available, in packages under `github.com/RichardKnop/machinery/v2/brokers`:
 
-Use Redis URL in one of these formats:
+##### AMQP Broker
 
-```
-redis://[password@]host[port][/db_num]
-```
+Set `Broker` to a URL in the format `amqp://[username:password@]host[:port]`, and configure the [AMQP settings](#amqp-settings):
 
-For example:
-
-1. `redis://localhost:6379`, or with password `redis://password@localhost:6379`
-
-#### Broker
-
-A message broker. Currently supported brokers are:
-
-##### AMQP
-
-Use AMQP URL in the format:
-
-```
-amqp://[username:password@]@host[:port]
+```go
+cnf := &config.Config{
+  Broker:       "amqp://guest:guest@localhost:5672/",
+  DefaultQueue: "machinery_tasks",
+  AMQP: &config.AMQPConfig{
+    Exchange:     "machinery_exchange",
+    ExchangeType: "direct",
+    BindingKey:   "machinery_task",
+  },
+}
+broker := amqpbroker.New(cnf)
 ```
 
-For example:
+`Broker` can contain several URLs, separated by the string in the `MultipleBrokerSeparator` field.
 
-1. `amqp://guest:guest@localhost:5672`
+##### Redis Broker
 
-AMQP also supports multiples brokers urls. You need to specify the URL separator in the `MultipleBrokerSeparator` field.
+There are two implementations, using different drivers. `NewGR` uses [go-redis](https://github.com/redis/go-redis), and supports Redis Sentinel and Cluster:
 
-##### Redis
-
-Use Redis URL in one of these formats:
-
-```
-redis://[password@]host[port][/db_num]
-redis+socket://[password@]/path/to/file.sock[:/db_num]
+```go
+broker := redisbroker.NewGR(cnf, []string{"localhost:6379"}, 0)
 ```
 
-For example:
+The last argument is the database number. If a password is needed, add it to the first address, e.g. `password@localhost:6379` or `username:password@localhost:6379`.
 
-1. `redis://localhost:6379`, or with password `redis://password@localhost:6379`
-2. `redis+socket://password@/path/to/file.sock:/0`
+`New` uses [redigo](https://github.com/gomodule/redigo), and supports connecting to a socket:
+
+```go
+// Arguments are host, username, password, path to a socket (replaces the host if set) and database number
+broker := redisbroker.New(cnf, "localhost:6379", "", "", "", 0)
+```
 
 ##### AWS SQS
 
-Use AWS SQS URL in the format:
-
-```
-https://sqs.us-east-2.amazonaws.com/123456789012
-```
-
-See [AWS SQS docs](https://docs.aws.amazon.com/sdk-for-go/v1/developer-guide/configuring-sdk.html) for more information.
-Also, configuring `AWS_REGION` is required, or an error would be thrown.
-
-To use a manually configured SQS Client:
+Set `Broker` to a URL in the format `https://sqs.us-east-2.amazonaws.com/123456789012`, without the queue name:
 
 ```go
-var sqsClient = sqs.New(session.Must(session.NewSession(&aws.Config{
-  Region:         aws.String("YOUR_AWS_REGION"),
-  Credentials:    credentials.NewStaticCredentials("YOUR_AWS_ACCESS_KEY", "YOUR_AWS_ACCESS_SECRET", ""),
-  HTTPClient:     &http.Client{
-    Timeout: time.Second * 120,
-  },
-})))
-var visibilityTimeout = 20
-var cnf = &config.Config{
-  Broker:          "YOUR_SQS_URL"
-  DefaultQueue:    "machinery_tasks",
-  ResultBackend:   "YOUR_BACKEND_URL",
+cnf := &config.Config{
+  Broker:       "https://sqs.us-east-2.amazonaws.com/123456789012",
+  DefaultQueue: "machinery_tasks",
+}
+broker, err := sqsbroker.New(cnf)
+```
+
+By default, the region and credentials are loaded from the environment, see [AWS SDK docs](https://docs.aws.amazon.com/sdk-for-go/v2/developer-guide/configure-gosdk.html). You can also use your own client and change how messages are received:
+
+```go
+import (
+  "context"
+
+  "github.com/RichardKnop/machinery/v2/config"
+  "github.com/aws/aws-sdk-go-v2/service/sqs"
+
+  sqsbroker "github.com/RichardKnop/machinery/v2/brokers/sqs"
+  awsconfig "github.com/aws/aws-sdk-go-v2/config"
+)
+
+awsCnf, err := awsconfig.LoadDefaultConfig(context.Background(), awsconfig.WithRegion("YOUR_AWS_REGION"))
+if err != nil {
+  // do something with the error
+}
+
+visibilityTimeout := 20
+cnf := &config.Config{
+  Broker:       "YOUR_SQS_URL",
+  DefaultQueue: "machinery_tasks",
   SQS: &config.SQSConfig{
-    Client: sqsClient,
-    // if VisibilityTimeout is nil default to the overall visibility timeout setting for the queue
+    Client: sqs.NewFromConfig(awsCnf),
+    // In seconds. The visibility timeout of the queue is used if this is nil, see
     // https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-visibility-timeout.html
     VisibilityTimeout: &visibilityTimeout,
-    WaitTimeSeconds: 30,
+    // Keep extending the visibility timeout while a task is running
+    VisibilityHeartBeat: true,
+    // Long polling, in seconds. SQS allows 20 at most
+    WaitTimeSeconds: 20,
   },
 }
+broker, err := sqsbroker.New(cnf)
 ```
 
 ##### GCP Pub/Sub
 
-Use GCP Pub/Sub URL in the format:
-
-```
-gcppubsub://YOUR_GCP_PROJECT_ID/YOUR_PUBSUB_SUBSCRIPTION_NAME
-```
-
-To use a manually configured Pub/Sub Client:
+`DefaultQueue` is the name of the topic. The topic and the subscription have to exist:
 
 ```go
-pubsubClient, err := pubsub.NewClient(
-    context.Background(),
-    "YOUR_GCP_PROJECT_ID",
-    option.WithServiceAccountFile("YOUR_GCP_SERVICE_ACCOUNT_FILE"),
+cnf := &config.Config{DefaultQueue: "YOUR_PUBSUB_TOPIC_NAME"}
+broker, err := pubsubbroker.New(cnf, "YOUR_GCP_PROJECT_ID", "YOUR_PUBSUB_SUBSCRIPTION_NAME")
+```
+
+To use a manually configured Pub/Sub client:
+
+```go
+import (
+  "context"
+
+  "cloud.google.com/go/pubsub"
+  "github.com/RichardKnop/machinery/v2/config"
 )
 
+pubsubClient, err := pubsub.NewClient(context.Background(), "YOUR_GCP_PROJECT_ID")
+if err != nil {
+  // do something with the error
+}
+
 cnf := &config.Config{
-  Broker:          "gcppubsub://YOUR_GCP_PROJECT_ID/YOUR_PUBSUB_SUBSCRIPTION_NAME"
-  DefaultQueue:    "YOUR_PUBSUB_TOPIC_NAME",
-  ResultBackend:   "YOUR_BACKEND_URL",
-  GCPPubSub: config.GCPPubSubConfig{
+  DefaultQueue: "YOUR_PUBSUB_TOPIC_NAME",
+  GCPPubSub: &config.GCPPubSubConfig{
     Client: pubsubClient,
   },
 }
 ```
 
-#### DefaultQueue
+#### Result Backends
 
-Default queue name, e.g. `machinery_tasks`.
+A result backend keeps task states and results. These are available, in packages under `github.com/RichardKnop/machinery/v2/backends`:
 
-#### ResultBackend
+##### Redis Backend
 
-Result backend to use for keeping task states and results.
+Constructors take the same arguments as those of the [Redis broker](#redis-broker):
 
-Currently supported backends are:
-
-##### Redis
-
-Use Redis URL in one of these formats:
-
+```go
+backend := redisbackend.NewGR(cnf, []string{"localhost:6379"}, 0)
 ```
-redis://[password@]host[port][/db_num]
-redis+socket://[password@]/path/to/file.sock[:/db_num]
-```
-
-For example:
-
-1. `redis://localhost:6379`, or with password `redis://password@localhost:6379`
-2. `redis+socket://password@/path/to/file.sock:/0`
-3. cluster/sentinel `redis://host1:port1,host2:port2,host3:port3/0`
-4. cluster/sentinel with password `redis://pass@host1:port1,host2:port2,host3:port3/0`
 
 ##### Memcache
 
-Use Memcache URL in the format:
-
-```
-memcache://host1[:port1][,host2[:port2],...[,hostN[:portN]]]
+```go
+backend := memcachebackend.New(cnf, []string{"10.0.0.1:11211", "10.0.0.2:11211"})
 ```
 
-For example:
+##### AMQP Backend
 
-1. `memcache://localhost:11211` for a single instance, or
-2. `memcache://10.0.0.1:11211,10.0.0.2:11211` for a cluster
+Set `ResultBackend` to a URL in the same format as for the [AMQP broker](#amqp-broker), and configure the [AMQP settings](#amqp-settings):
 
-##### AMQP
-
-Use AMQP URL in the format:
-
-```
-amqp://[username:password@]@host[:port]
+```go
+backend := amqpbackend.New(cnf)
 ```
 
-For example:
-
-1. `amqp://guest:guest@localhost:5672`
-
-> Keep in mind AMQP is not recommended as a result backend. See [Keeping Results](https://github.com/RichardKnop/machinery#keeping-results)
+> Keep in mind AMQP is not recommended as a result backend. See [Keeping Results](#keeping-results)
 
 ##### MongoDB
 
-Use Mongodb URL in the format:
+Set `ResultBackend` to a [MongoDB connection string](https://www.mongodb.com/docs/manual/reference/connection-string/), e.g. `mongodb://localhost:27017/taskresults`:
 
+```go
+backend, err := mongobackend.New(cnf)
 ```
-mongodb://[username:password@]host1[:port1][,host2[:port2],...[,hostN[:portN]]][/[database][?options]]
+
+To use your own client, set it in the `MongoDB` field of the configuration.
+
+##### DynamoDB
+
+```go
+backend, err := dynamodbbackend.New(cnf)
 ```
 
-For example:
+Two tables have to be created first. Their names are configured using the `DynamoDB` field, or in YAML:
 
-1. `mongodb://localhost:27017/taskresults`
+```yaml
+dynamodb:
+  task_states_table: 'task_states'
+  group_metas_table: 'group_metas'
+```
 
-See [MongoDB docs](https://docs.mongodb.org/manual/reference/connection-string/) for more information.
+* `TaskStatesTable`: table for task states, its primary key has to be `TaskUUID`
+* `GroupMetasTable`: table for group metadata, its primary key has to be `GroupUUID`
 
+The region and credentials are loaded from the environment, unless you set your own client in the `Client` field.
+
+To delete expired records automatically, enable time to live (TTL) for the `TTL` attribute of these tables. Machinery sets it based on `ResultsExpireIn`. See [DynamoDB docs](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/howitworks-ttl.html) for more information.
+
+#### Locks
+
+Locks make sure that only one server sends a [periodic task](#periodic-tasks--workflows) when several of them have registered it. If you only have one server, use the eager lock:
+
+```go
+lock := eagerlock.New()
+```
+
+Otherwise use the Redis one. The last argument is the number of retries, and has to be at least 1:
+
+```go
+lock := redislock.New(cnf, []string{"localhost:6379"}, 0, 3)
+```
+
+#### Eager Mode
+
+The `eager` broker runs tasks straight away in the process sending them, which is useful in tests. The `eager` backend keeps results in memory, and the `null` backend does not keep them at all.
+
+#### DefaultQueue
+
+Default queue name, e.g. `machinery_tasks`.
 
 #### ResultsExpireIn
 
 How long to store task results for in seconds. Defaults to `3600` (1 hour).
 
-#### AMQP
-
-RabbitMQ related configuration. Not necessary if you are using other broker/backend.
+#### AMQP Settings
 
 * `Exchange`: exchange name, e.g. `machinery_exchange`
 * `ExchangeType`: exchange type, e.g. `direct`
-* `QueueBindingArguments`: an optional map of additional arguments used when binding to an AMQP queue
-* `BindingKey`: The queue is bind to the exchange with this key, e.g. `machinery_task`
-* `PrefetchCount`: How many tasks to prefetch (set to `1` if you have long running tasks)
-* `DelayedQueue`: delayed queue name to be used for task retry or delayed task (if empty it will follow auto create and delate delayed queues)
+* `QueueDeclareArgs`: an optional map of additional arguments used when declaring an AMQP queue
+* `QueueBindingArgs`: an optional map of additional arguments used when binding to an AMQP queue
+* `BindingKey`: the queue is bound to the exchange with this key, e.g. `machinery_task`
+* `PrefetchCount`: how many tasks to prefetch (set to `1` if you have long running tasks)
+* `AutoDelete`: whether the queue for delayed and retried tasks is deleted once it is no longer used
+* `DelayedQueue`: name of the queue used for delayed and retried tasks (if empty, such queues are created and deleted automatically)
 
-##### Upgrading from v2.0.16 or older
+#### Redis Settings
 
-* Go 1.26 or newer is required, as security fixes of dependencies need it.
-* The AMQP result backend now uses durable queues, as recent versions of RabbitMQ reject transient ones by default. RabbitMQ does not allow the same queue to be declared both ways, so applications sharing results have to be upgraded together, ideally once all pending tasks have finished. This includes applications still using v1.
-* With a `direct` exchange and a `BindingKey` different from `DefaultQueue`, older versions also copied each task to a queue named after the `BindingKey`. It is no longer used. If you do not consume it yourself, delete it after upgrading all publishers.
-
-#### DynamoDB
-
-DynamoDB related configuration. Not necessary if you are using other backend.
-* `TaskStatesTable`: Custom table name for saving task states. Default one is `task_states`, and make sure to create this table in your AWS admin first, using `TaskUUID` as table's primary key.
-* `GroupMetasTable`: Custom table name for saving group metas. Default one is `group_metas`, and make sure to create this table in your AWS admin first, using `GroupUUID` as table's primary key.
-For example:
-
-```
-dynamodb:
-  task_states_table: 'task_states'
-  group_metas_table: 'group_metas'
-```
-If these tables are not found, an fatal error would be thrown.
-
-If you wish to expire the records, you can configure the `TTL` field in AWS admin for these tables. The `TTL` field is set based on the `ResultsExpireIn` value in the Server's config. See https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/howitworks-ttl.html for more information.
-
-#### Redis
-
-Redis related configuration. Not necessary if you are using other backend.
-
-See: [config](/config/config.go) (TODO)
-
-#### GCPPubSub
-
-GCPPubSub related configuration. Not necessary if you are using other backend.
-
-See: [config](/config/config.go) (TODO)
+See `RedisConfig` in the [config](/config/config.go) package.
 
 ### Custom Logger
 
@@ -387,7 +378,7 @@ lock := eagerlock.New()
 server := machinery.NewServer(cnf, broker, backend, lock)
 ```
 
-The broker, result backend and lock are passed to the server, so only dependencies of those you use are compiled into your application. The eager lock only works within a single process. Use the Redis one if several servers register the same periodic tasks.
+The broker, result backend and lock are passed to the server, so only dependencies of those you use are compiled into your application. See [Configuration](#configuration) for those available.
 
 ### Workers
 
@@ -431,7 +422,7 @@ func Multiply(args ...int64) (int64, error) {
 }
 
 // You can use context.Context as first argument to tasks, useful for open tracing
-func TaskWithContext(ctx context.Context, arg Arg) error {
+func TaskWithContext(ctx context.Context, arg string) error {
   // ... use ctx ...
   return nil
 }
@@ -478,11 +469,11 @@ Simply put, when a worker receives a message like this:
   "Args": [
     {
       "Type": "int64",
-      "Value": 1,
+      "Value": 1
     },
     {
       "Type": "int64",
-      "Value": 1,
+      "Value": 1
     }
   ],
   "Immutable": false,
@@ -522,12 +513,18 @@ type Signature struct {
   GroupTaskCount int
   Args           []Arg
   Headers        Headers
+  Priority       uint8
   Immutable      bool
   RetryCount     int
   RetryTimeout   int
   OnSuccess      []*Signature
   OnError        []*Signature
   ChordCallback  *Signature
+
+  BrokerMessageGroupId        string
+  SQSReceiptHandle            string
+  StopTaskDeletionOnError     bool
+  IgnoreWhenTaskNotRegistered bool
 }
 ```
 
@@ -545,7 +542,9 @@ type Signature struct {
 
 `Headers` is a list of headers that will be used when publishing the task to AMQP queue.
 
-`Immutable` is a flag which defines whether a result of the executed task can be modified or not. This is important with `OnSuccess` callbacks. Immutable task will not pass its result to its success callbacks while a mutable task will prepend its result to args sent to callback tasks. Long story short, set Immutable to false if you want to pass result of the first task in a chain to the second task.
+`Priority` is the priority of the message, only used by AMQP.
+
+`Immutable` is a flag which defines whether a result of the executed task can be modified or not. This is important with `OnSuccess` callbacks. Immutable task will not pass its result to its success callbacks while a mutable task will append its result to args sent to callback tasks. Long story short, set Immutable to false if you want to pass result of the first task in a chain to the second task.
 
 `RetryCount` specifies how many times a failed task should be retried (defaults to 0). Retry attempts will be spaced out in time, after each failure another attempt will be scheduled further to the future.
 
@@ -557,9 +556,17 @@ type Signature struct {
 
 `ChordCallback` is used to create a callback to a group of tasks.
 
+`BrokerMessageGroupId` is the message group ID, required when using SQS FIFO queues.
+
+`SQSReceiptHandle` is set by the SQS broker when it receives a task.
+
+`StopTaskDeletionOnError` keeps the message of a failed task in SQS, so that it can be moved to a dead-letter queue.
+
+`IgnoreWhenTaskNotRegistered` discards the task if the worker receiving it has not registered it, instead of returning it to the queue.
+
 #### Supported Types
 
-Machinery encodes tasks to JSON before sending them to the broker. Task results are also stored in the backend as JSON encoded strings. Therefor only types with native JSON representation can be supported. Currently supported types are:
+Machinery encodes tasks to JSON before sending them to the broker. Task results are also stored in the backend as JSON encoded strings. Therefore only types with native JSON representation can be supported. Currently supported types are:
 
 * `bool`
 * `int`
@@ -583,6 +590,7 @@ Machinery encodes tasks to JSON before sending them to the broker. Task results 
 * `[]int64`
 * `[]uint`
 * `[]uint8`
+* `[]byte`
 * `[]uint16`
 * `[]uint32`
 * `[]uint64`
@@ -650,10 +658,10 @@ return tasks.NewErrRetryTaskLater("some error", 4 * time.Hour)
 Tasks currently waiting in the queue to be consumed by workers can be inspected, e.g.:
 
 ```go
-server.GetBroker().GetPendingTasks("some_queue")
+pendingTasks, err := server.GetBroker().GetPendingTasks("some_queue")
 ```
 
-> Currently only supported by Redis broker.
+> Currently only supported by Redis and AMQP brokers.
 
 #### Keeping Results
 
@@ -729,7 +737,7 @@ asyncResult.GetState().IsFailure()
 You can also do a synchronous blocking call to wait for a task result:
 
 ```go
-results, err := asyncResult.Get(time.Duration(time.Millisecond * 5))
+results, err := asyncResult.Get(5 * time.Millisecond)
 if err != nil {
   // getting result of a task failed
   // do something with the error
@@ -743,7 +751,7 @@ for _, result := range results {
 
 When a task returns with an error, the default behavior is to first attempty to retry the task if it's retriable, otherwise log the error and then eventually call any error callbacks.
 
-To customize this, you can set a custom error handler on the worker which can do more than just logging after retries fail and error callbacks are trigerred:
+To customize this, you can set a custom error handler on the worker which can do more than just logging after retries fail and error callbacks are triggered:
 
 ```go
 worker.SetErrorHandler(func (err error) {
@@ -762,7 +770,6 @@ Running a single asynchronous task is fine but often you will want to design a w
 ```go
 import (
   "github.com/RichardKnop/machinery/v2/tasks"
-  "github.com/RichardKnop/machinery/v2"
 )
 
 signature1 := tasks.Signature{
@@ -805,7 +812,7 @@ if err != nil {
 
 ```go
 for _, asyncResult := range asyncResults {
-  results, err := asyncResult.Get(time.Duration(time.Millisecond * 5))
+  results, err := asyncResult.Get(5 * time.Millisecond)
   if err != nil {
     // getting result of a task failed
     // do something with the error
@@ -823,7 +830,6 @@ for _, asyncResult := range asyncResults {
 ```go
 import (
   "github.com/RichardKnop/machinery/v2/tasks"
-  "github.com/RichardKnop/machinery/v2"
 )
 
 signature1 := tasks.Signature{
@@ -858,7 +864,7 @@ signature3 := tasks.Signature{
   Name: "multiply",
 }
 
-group := tasks.NewGroup(&signature1, &signature2)
+group, _ := tasks.NewGroup(&signature1, &signature2)
 chord, _ := tasks.NewChord(group, &signature3)
 chordAsyncResult, err := server.SendChord(chord, 0) //The second parameter specifies the number of concurrent sending tasks. 0 means unlimited.
 if err != nil {
@@ -882,7 +888,7 @@ More explicitly:
 `SendChord` returns `ChordAsyncResult` which follows AsyncResult's interface. So you can do a blocking call and wait for the result of the callback:
 
 ```go
-results, err := chordAsyncResult.Get(time.Duration(time.Millisecond * 5))
+results, err := chordAsyncResult.Get(5 * time.Millisecond)
 if err != nil {
   // getting result of a chord failed
   // do something with the error
@@ -899,7 +905,6 @@ for _, result := range results {
 ```go
 import (
   "github.com/RichardKnop/machinery/v2/tasks"
-  "github.com/RichardKnop/machinery/v2"
 )
 
 signature1 := tasks.Signature{
@@ -966,7 +971,7 @@ More explicitly:
 `SendChain` returns `ChainAsyncResult` which follows AsyncResult's interface. So you can do a blocking call and wait for the result of the whole chain:
 
 ```go
-results, err := chainAsyncResult.Get(time.Duration(time.Millisecond * 5))
+results, err := chainAsyncResult.Get(5 * time.Millisecond)
 if err != nil {
   // getting result of a chain failed
   // do something with the error
@@ -978,7 +983,9 @@ for _, result := range results {
 
 ### Periodic Tasks & Workflows
 
-Machinery now supports scheduling periodic tasks and workflows. See examples bellow.
+Machinery now supports scheduling periodic tasks and workflows. See examples below.
+
+Schedules use the standard [cron format](https://pkg.go.dev/github.com/robfig/cron/v3#hdr-CRON_Expression_Format), with minutes as the first field.
 
 #### Periodic Tasks
 
@@ -1000,7 +1007,7 @@ signature := &tasks.Signature{
     },
   },
 }
-err := server.RegisterPeriodicTask("0 6 * * ?", "periodic-task", signature)
+err := server.RegisterPeriodicTask("0 6 * * *", "periodic-task", signature)
 if err != nil {
   // failed to register periodic task
 }
@@ -1011,7 +1018,6 @@ if err != nil {
 ```go
 import (
   "github.com/RichardKnop/machinery/v2/tasks"
-  "github.com/RichardKnop/machinery/v2"
 )
 
 signature1 := tasks.Signature{
@@ -1042,8 +1048,8 @@ signature2 := tasks.Signature{
   },
 }
 
-group, _ := tasks.NewGroup(&signature1, &signature2)
-err := server.RegisterPeriodicGroup("0 6 * * ?", "periodic-group", group)
+// The third parameter specifies the number of concurrent sending tasks. 0 means unlimited.
+err := server.RegisterPeriodicGroup("0 6 * * *", "periodic-group", 0, &signature1, &signature2)
 if err != nil {
   // failed to register periodic group
 }
@@ -1054,7 +1060,6 @@ if err != nil {
 ```go
 import (
   "github.com/RichardKnop/machinery/v2/tasks"
-  "github.com/RichardKnop/machinery/v2"
 )
 
 signature1 := tasks.Signature{
@@ -1095,19 +1100,17 @@ signature3 := tasks.Signature{
   },
 }
 
-chain, _ := tasks.NewChain(&signature1, &signature2, &signature3)
-err := server.RegisterPeriodicChain("0 6 * * ?", "periodic-chain", chain)
+err := server.RegisterPeriodicChain("0 6 * * *", "periodic-chain", &signature1, &signature2, &signature3)
 if err != nil {
   // failed to register periodic chain
 }
 ```
 
-#### Chord
+#### Periodic Chords
 
 ```go
 import (
   "github.com/RichardKnop/machinery/v2/tasks"
-  "github.com/RichardKnop/machinery/v2"
 )
 
 signature1 := tasks.Signature{
@@ -1142,49 +1145,29 @@ signature3 := tasks.Signature{
   Name: "multiply",
 }
 
-group := tasks.NewGroup(&signature1, &signature2)
-chord, _ := tasks.NewChord(group, &signature3)
-err := server.RegisterPeriodicChord("0 6 * * ?", "periodic-chord", chord)
+// The fourth parameter is the callback, followed by tasks of the group
+err := server.RegisterPeriodicChord("0 6 * * *", "periodic-chord", 0, &signature3, &signature1, &signature2)
 if err != nil {
   // failed to register periodic chord
 }
 ```
 
+### Upgrading
+
+#### From v2.0.16 or older
+
+* Go 1.26 or newer is required, as security fixes of dependencies need it.
+* The AMQP result backend now uses durable queues, as recent versions of RabbitMQ reject transient ones by default. RabbitMQ does not allow the same queue to be declared both ways, so applications sharing results have to be upgraded together, ideally once all pending tasks have finished. This includes applications still using v1.
+* With a `direct` exchange and a `BindingKey` different from `DefaultQueue`, older versions also copied each task to a queue named after the `BindingKey`. It is no longer used. If you do not consume it yourself, delete it after upgrading all publishers.
+
 ### Development
 
-#### Requirements
-
-* Go
-* RabbitMQ (optional)
-* Redis
-* Memcached (optional)
-* MongoDB (optional)
-
-On OS X systems, you can install requirements using [Homebrew](http://brew.sh/):
+You need Go, and [Docker](https://www.docker.com/) for integration tests. To try the examples, start the services they use:
 
 ```sh
-brew install go
-brew install rabbitmq
-brew install redis
-brew install memcached
-brew install mongodb
-```
-
-Or optionally use the corresponding [Docker](http://docker.io/) containers:
-
-```
 docker run -d -p 5672:5672 rabbitmq
 docker run -d -p 6379:6379 redis
-docker run -d -p 11211:11211 memcached
-docker run -d -p 27017:27017 mongo
-docker run -d -p 6831:6831/udp -p 16686:16686 jaegertracing/all-in-one:latest
 ```
-
-#### Dependencies
-
-Since Go 1.11, a new recommended dependency management system is via [modules](https://github.com/golang/go/wiki/Modules).
-
-This is one of slight weaknesses of Go as dependency management is not a solved problem. Previously Go was officially recommending to use the [dep tool](https://github.com/golang/dep) but that has been abandoned now in favor of modules.
 
 #### Testing
 
