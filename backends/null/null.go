@@ -42,47 +42,34 @@ func (e ErrTasknotFound) Error() string {
 // Backend represents an "null" result backend
 type Backend struct {
 	common.Backend
-	groups map[string]struct{}
 }
 
 // New creates NullBackend instance
 func New() iface.Backend {
 	return &Backend{
 		Backend: common.NewBackend(new(config.Config)),
-		groups:  make(map[string]struct{}),
 	}
 }
 
-// InitGroup creates and saves a group meta data object
+// InitGroup does nothing, as groups are not stored
 func (b *Backend) InitGroup(groupUUID string, taskUUIDs []string) error {
-	b.groups[groupUUID] = struct{}{}
 	return nil
 }
 
-// GroupCompleted returns true (always)
+// GroupCompleted returns false (always), as it is not known whether the other tasks in the
+// group finished. Otherwise a chord would be triggered by each of them.
 func (b *Backend) GroupCompleted(groupUUID string, groupTaskCount int) (bool, error) {
-	_, ok := b.groups[groupUUID]
-	if !ok {
-		return false, NewErrGroupNotFound(groupUUID)
-	}
-
-	return true, nil
+	return false, nil
 }
 
-// GroupTaskStates returns null states of all tasks in the group
+// GroupTaskStates returns no states, as they are not stored
 func (b *Backend) GroupTaskStates(groupUUID string, groupTaskCount int) ([]*tasks.TaskState, error) {
-	_, ok := b.groups[groupUUID]
-	if !ok {
-		return nil, NewErrGroupNotFound(groupUUID)
-	}
-
-	ret := make([]*tasks.TaskState, 0, groupTaskCount)
-	return ret, nil
+	return []*tasks.TaskState{}, nil
 }
 
-// TriggerChord returns true (always)
+// TriggerChord returns false (always), see GroupCompleted
 func (b *Backend) TriggerChord(groupUUID string) (bool, error) {
-	return true, nil
+	return false, nil
 }
 
 // SetStatePending updates task state to PENDING
@@ -131,13 +118,8 @@ func (b *Backend) PurgeState(taskUUID string) error {
 	return NewErrTasknotFound(taskUUID)
 }
 
-// PurgeGroupMeta deletes stored group meta data
+// PurgeGroupMeta does nothing, as groups are not stored
 func (b *Backend) PurgeGroupMeta(groupUUID string) error {
-	_, ok := b.groups[groupUUID]
-	if !ok {
-		return NewErrGroupNotFound(groupUUID)
-	}
-
 	return nil
 }
 

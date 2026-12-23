@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/robfig/cron/v3"
 
+	"github.com/RichardKnop/machinery/v2/backends/null"
 	"github.com/RichardKnop/machinery/v2/backends/result"
 	"github.com/RichardKnop/machinery/v2/config"
 	"github.com/RichardKnop/machinery/v2/internal/tracing"
@@ -22,6 +23,10 @@ import (
 	lockiface "github.com/RichardKnop/machinery/v2/locks/iface"
 	opentracing "github.com/opentracing/opentracing-go"
 )
+
+// ErrChordsNotSupported is returned when sending a chord with the null backend. It does not
+// store which tasks of a group have finished, so the callback cannot be sent after the last one.
+var ErrChordsNotSupported = errors.New("Chords are not supported by the null backend")
 
 // Server is the main Machinery object and stores all configuration
 // All the tasks workers process are registered against the server
@@ -295,6 +300,10 @@ func (server *Server) SendChordWithContext(ctx context.Context, chord *tasks.Cho
 	defer span.Finish()
 
 	tracing.AnnotateSpanWithChordInfo(span, chord, sendConcurrency)
+
+	if _, ok := server.backend.(*null.Backend); ok {
+		return nil, ErrChordsNotSupported
+	}
 
 	_, err := server.SendGroupWithContext(ctx, chord.Group, sendConcurrency)
 	if err != nil {

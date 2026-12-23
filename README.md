@@ -296,7 +296,7 @@ lock := redislock.New(cnf, []string{"localhost:6379"}, 0, 3)
 
 #### Eager Mode
 
-The `eager` broker runs tasks straight away in the process sending them, which is useful in tests. The `eager` backend keeps results in memory, and the `null` backend does not keep them at all.
+The `eager` broker runs tasks straight away in the process sending them, which is useful in tests. The `eager` backend keeps results in memory, and the `null` backend does not keep them at all, so it does not support chords.
 
 #### DefaultQueue
 
