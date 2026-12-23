@@ -22,6 +22,10 @@ import (
 	"github.com/RichardKnop/machinery/v2/tasks"
 )
 
+// maxRetryTimeout is the longest time in seconds to wait before retrying a task. RetryTimeout comes
+// from messages, and very large values do not fit into a time.Duration.
+const maxRetryTimeout = 365 * 24 * 60 * 60
+
 // noRetriesLeft is the RetryCount of tasks which have used all of their retries. It is not 0,
 // as tasks without a RetryCount can be retried without a limit by returning ErrRetryTaskLater.
 const noRetriesLeft = -1
@@ -230,7 +234,7 @@ func (worker *Worker) taskRetry(signature *tasks.Signature) error {
 	decrementRetryCount(signature)
 
 	// Increase retry timeout
-	signature.RetryTimeout = retry.FibonacciNext(signature.RetryTimeout)
+	signature.RetryTimeout = min(retry.FibonacciNext(signature.RetryTimeout), maxRetryTimeout)
 
 	// Delay task by signature.RetryTimeout seconds
 	eta := time.Now().UTC().Add(time.Second * time.Duration(signature.RetryTimeout))
