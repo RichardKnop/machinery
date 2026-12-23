@@ -42,22 +42,12 @@ func NewFromYaml(cnfPath string, keepReloading bool) (*Config, error) {
 
 // ReadFromFile reads data from a file
 func ReadFromFile(cnfPath string) ([]byte, error) {
-	file, err := os.Open(cnfPath)
-
-	// Config file not found
+	data, err := os.ReadFile(cnfPath)
 	if err != nil {
-		return nil, fmt.Errorf("Open file error: %s", err)
-	}
-	defer file.Close()
-
-	// Config file found, let's try to read it
-	data := make([]byte, 1000)
-	count, err := file.Read(data)
-	if err != nil {
-		return nil, fmt.Errorf("Read from file error: %s", err)
+		return nil, fmt.Errorf("Read from file error: %w", err)
 	}
 
-	return data[:count], nil
+	return data, nil
 }
 
 func fromFile(cnfPath string) (*Config, error) {
