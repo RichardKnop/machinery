@@ -204,7 +204,7 @@ To use a manually configured Pub/Sub client:
 import (
   "context"
 
-  "cloud.google.com/go/pubsub"
+  "cloud.google.com/go/pubsub/v2"
   "github.com/RichardKnop/machinery/v2/config"
 )
 

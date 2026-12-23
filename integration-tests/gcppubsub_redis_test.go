@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"testing"
-	"time"
 
-	"cloud.google.com/go/pubsub"
+	"cloud.google.com/go/pubsub/v2"
+	"cloud.google.com/go/pubsub/v2/apiv1/pubsubpb"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/RichardKnop/machinery/integration-tests/internal/testenv"
 	"github.com/RichardKnop/machinery/v2/config"
@@ -16,38 +18,23 @@ import (
 	redislock "github.com/RichardKnop/machinery/v2/locks/redis"
 )
 
-func createGCPPubSubTopicAndSubscription(cli *pubsub.Client, topicName, subscriptionName string) {
+func createGCPPubSubTopicAndSubscription(t *testing.T, client *pubsub.Client, topicName, subscriptionName string) {
+	t.Helper()
+
 	ctx := context.Background()
+	project := "projects/" + client.Project()
 
-	var topic *pubsub.Topic
-
-	topic = cli.Topic(topicName)
-	topicExists, err := topic.Exists(ctx)
-	if err != nil {
-		panic(err)
+	// They already exist when running the test several times
+	topic := &pubsubpb.Topic{Name: project + "/topics/" + topicName}
+	if _, err := client.TopicAdminClient.CreateTopic(ctx, topic); err != nil && status.Code(err) != codes.AlreadyExists {
+		t.Fatal(err)
 	}
-
-	if !topicExists {
-		topic, err = cli.CreateTopic(ctx, topicName)
-		if err != nil {
-			panic(err)
-		}
-	}
-
-	sub := cli.Subscription(subscriptionName)
-	subExists, err := sub.Exists(ctx)
-	if err != nil {
-		panic(err)
-	}
-
-	if !subExists {
-		_, err = cli.CreateSubscription(ctx, subscriptionName, pubsub.SubscriptionConfig{
-			Topic:       topic,
-			AckDeadline: 10 * time.Second,
-		})
-		if err != nil {
-			panic(err)
-		}
+	if _, err := client.SubscriptionAdminClient.CreateSubscription(ctx, &pubsubpb.Subscription{
+		Name:               project + "/subscriptions/" + subscriptionName,
+		Topic:              topic.Name,
+		AckDeadlineSeconds: 10,
+	}); err != nil && status.Code(err) != codes.AlreadyExists {
+		t.Fatal(err)
 	}
 }
 
@@ -69,7 +56,7 @@ func TestGCPPubSubRedis(t *testing.T) {
 	}
 
 	// Create Cloud Pub/Sub Topic and Subscription
-	createGCPPubSubTopicAndSubscription(pubsubClient, topicName, subscriptionName)
+	createGCPPubSubTopicAndSubscription(t, pubsubClient, topicName, subscriptionName)
 
 	// Pub/Sub broker, Redis result backend
 	cnf := &config.Config{
