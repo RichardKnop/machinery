@@ -142,6 +142,8 @@ func requireReceive[T any](t *testing.T, c <-chan T, what string) {
 }
 
 func TestRestartAfterError(t *testing.T) {
+	t.Parallel()
+
 	for _, concurrency := range []int{0, 1, 3} {
 		t.Run(fmt.Sprintf("concurrency %d", concurrency), func(t *testing.T) {
 			queue := newFakeQueue()
@@ -172,6 +174,8 @@ func TestRestartAfterError(t *testing.T) {
 }
 
 func TestQuitAfterSimultaneousErrors(t *testing.T) {
+	t.Parallel()
+
 	queue := newFakeQueue("unknown", "unknown", "unknown", "unknown", "unknown", "unknown")
 	worker, restarts, stopped := launchWorker(t, queue, 3, false, func() error { return nil })
 
@@ -185,6 +189,8 @@ func TestQuitAfterSimultaneousErrors(t *testing.T) {
 }
 
 func TestQuitReleasesLateMessages(t *testing.T) {
+	t.Parallel()
+
 	queue := newFakeQueue()
 	queue.pollTimeout = testTimeout
 	worker, _, stopped := launchWorker(t, queue, 1, false, func() error {
@@ -207,6 +213,8 @@ func TestQuitReleasesLateMessages(t *testing.T) {
 }
 
 func TestQuitKeepsHeartbeatOfRunningTasks(t *testing.T) {
+	t.Parallel()
+
 	const running = 4
 
 	started := make(chan struct{}, running)

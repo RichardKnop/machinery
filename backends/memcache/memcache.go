@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/RichardKnop/machinery/v2/backends/iface"
@@ -17,8 +18,9 @@ import (
 // Backend represents a Memcache result backend
 type Backend struct {
 	common.Backend
-	servers []string
-	client  *gomemcache.Client
+	servers    []string
+	client     *gomemcache.Client
+	clientOnce sync.Once
 }
 
 // New creates Backend instance
@@ -252,8 +254,8 @@ func (b *Backend) getExpirationTimestamp() int32 {
 
 // getClient returns or creates instance of Memcache client
 func (b *Backend) getClient() *gomemcache.Client {
-	if b.client == nil {
+	b.clientOnce.Do(func() {
 		b.client = gomemcache.New(b.servers...)
-	}
+	})
 	return b.client
 }

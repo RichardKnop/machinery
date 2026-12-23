@@ -26,6 +26,8 @@ func (doNothingProcessor) PreConsumeHandler() bool {
 }
 
 func TestConsume(t *testing.T) {
+	t.Parallel()
+
 	var (
 		iBroker    iface.Broker
 		deliveries = make(chan amqp.Delivery, 3)

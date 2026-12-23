@@ -5,6 +5,7 @@ import (
 
 	"github.com/RichardKnop/machinery/v2/config"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 var configYAMLData = `---
@@ -94,4 +95,23 @@ func TestNewFromYaml(t *testing.T) {
 
 	assert.Equal(t, "task_states_table", cnf.DynamoDB.TaskStatesTable)
 	assert.Equal(t, "group_metas_table", cnf.DynamoDB.GroupMetasTable)
+}
+
+func TestConfigsAreIndependent(t *testing.T) {
+	t.Parallel()
+
+	first, err := config.NewFromYaml("testconfig.yml", false)
+	require.NoError(t, err)
+	second, err := config.NewFromYaml("testconfig.yml", false)
+	require.NoError(t, err)
+
+	first.AMQP.Exchange = "changed"
+	first.AMQP.QueueBindingArgs["x-match"] = "changed"
+	first.Redis.MaxIdle = 1
+	first.DynamoDB.TaskStatesTable = "changed"
+
+	assert.Equal(t, "exchange", second.AMQP.Exchange)
+	assert.Equal(t, "any", second.AMQP.QueueBindingArgs["x-match"])
+	assert.Equal(t, 12, second.Redis.MaxIdle)
+	assert.Equal(t, "task_states_table", second.DynamoDB.TaskStatesTable)
 }

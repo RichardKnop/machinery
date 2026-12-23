@@ -23,6 +23,7 @@ type Broker struct {
 	registeredTaskNames registeredTaskNames
 	stopped             atomic.Bool
 	retryFunc           func(chan int)
+	retryOnce           sync.Once
 	retryStopChan       chan int
 	stopChan            chan int
 }
@@ -97,10 +98,10 @@ func (b *Broker) GetDelayedTasks() ([]*tasks.Signature, error) {
 
 // StartConsuming is a common part of StartConsuming method
 func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcessor iface.TaskProcessor) {
-	if b.retryFunc == nil {
+	// Several workers can use the same broker
+	b.retryOnce.Do(func() {
 		b.retryFunc = retry.Closure()
-	}
-
+	})
 }
 
 // StopConsuming is a common part of StopConsuming

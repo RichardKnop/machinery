@@ -30,15 +30,15 @@ func TestRedisWorkerRestart(t *testing.T) {
 		"go-redis": func(cnf *config.Config) brokersiface.Broker { return redisbroker.NewGR(cnf, []string{addr}, 0) },
 	}
 	for name, newBroker := range brokers {
-		for _, concurrency := range []int{1, 4} {
-			t.Run(fmt.Sprintf("%s, concurrency %d", name, concurrency), func(t *testing.T) {
-				testRedisWorkerRestart(t, newBroker, concurrency)
+		for _, tc := range []struct{ workers, concurrency int }{{1, 1}, {1, 4}, {2, 1}} {
+			t.Run(fmt.Sprintf("%s, %d workers, concurrency %d", name, tc.workers, tc.concurrency), func(t *testing.T) {
+				testRedisWorkerRestart(t, newBroker, tc.workers, tc.concurrency)
 			})
 		}
 	}
 }
 
-func testRedisWorkerRestart(t *testing.T, newBroker func(cnf *config.Config) brokersiface.Broker, concurrency int) {
+func testRedisWorkerRestart(t *testing.T, newBroker func(cnf *config.Config) brokersiface.Broker, workers, concurrency int) {
 	const taskCount = 60
 
 	ctx := context.Background()
@@ -88,11 +88,14 @@ func testRedisWorkerRestart(t *testing.T, newBroker func(cnf *config.Config) bro
 		require.NoError(t, err)
 	}
 
-	worker := server.NewWorker("worker", concurrency)
 	restarts := make(chan error, 1000)
-	worker.SetErrorHandler(func(err error) { restarts <- err })
-	stopped := make(chan error, 1)
-	worker.LaunchAsync(stopped)
+	stopped := make(chan error, workers)
+	var worker *machinery.Worker
+	for i := 0; i < workers; i++ {
+		worker = server.NewWorker(fmt.Sprintf("worker%d", i), concurrency)
+		worker.SetErrorHandler(func(err error) { restarts <- err })
+		worker.LaunchAsync(stopped)
+	}
 
 	assert.Eventually(t, func() bool { return processed() == taskCount }, 15*time.Second, 20*time.Millisecond,
 		"all tasks have to be processed")
@@ -100,12 +103,14 @@ func testRedisWorkerRestart(t *testing.T, newBroker func(cnf *config.Config) bro
 		return client.LLen(ctx, cnf.DefaultQueue).Val() == 0 && client.ZCard(ctx, cnf.Redis.DelayedTasksKey).Val() == 0
 	}, 5*time.Second, 20*time.Millisecond, "no messages should be left")
 
-	go worker.Quit()
-	select {
-	case err := <-stopped:
-		assert.NoError(t, err)
-	case <-time.After(10 * time.Second):
-		t.Fatal("worker did not stop")
+	go worker.Quit() // stops the broker, and all workers using it
+	for i := 0; i < workers; i++ {
+		select {
+		case err := <-stopped:
+			assert.NoError(t, err)
+		case <-time.After(10 * time.Second):
+			t.Fatal("worker did not stop")
+		}
 	}
 
 	assert.NotEmpty(t, restarts)

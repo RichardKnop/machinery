@@ -12,6 +12,8 @@ import (
 )
 
 func TestInvalidURL(t *testing.T) {
+	t.Parallel()
+
 	backend, err := mongo.New(&config.Config{ResultBackend: "mongodb://localhost:invalid"})
 	require.NoError(t, err)
 
