@@ -6,13 +6,7 @@
 
 Machinery is an asynchronous task queue/job queue based on distributed message passing.
 
-[![godoc for RichardKnop/machinery](https://godoc.org/github.com/nathany/looper?status.svg)](http://godoc.org/github.com/RichardKnop/machinery/v1)
-[![codecov for RichardKnop/machinery](https://codecov.io/gh/RichardKnop/machinery/branch/master/graph/badge.svg)](https://codecov.io/gh/RichardKnop/machinery)
-
-[![Go Report Card](https://goreportcard.com/badge/github.com/RichardKnop/machinery)](https://goreportcard.com/report/github.com/RichardKnop/machinery)
-[![OpenTracing Badge](https://img.shields.io/badge/OpenTracing-enabled-blue.svg)](http://opentracing.io)
-
-[![Sourcegraph for RichardKnop/machinery](https://sourcegraph.com/github.com/RichardKnop/machinery/-/badge.svg)](https://sourcegraph.com/github.com/RichardKnop/machinery?badge)
+[![CI](https://github.com/RichardKnop/machinery/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/RichardKnop/machinery/actions/workflows/ci.yml)
 [![Donate Bitcoin](https://img.shields.io/badge/donate-bitcoin-orange.svg)](https://richardknop.github.io/donate/)
 
 ---
@@ -1209,42 +1203,24 @@ This is one of slight weaknesses of Go as dependency management is not a solved 
 
 #### Testing
 
-Easiest (and platform agnostic) way to run tests is via `docker-compose`:
-
-```sh
-make ci
-```
-
-This will basically run docker-compose command:
-
-```sh
-(docker-compose -f docker-compose.test.yml -p machinery_ci up --build -d) && (docker logs -f machinery_sut &) && (docker wait machinery_sut)
-```
-
-Alternative approach is to setup a development environment on your machine.
-
-In order to enable integration tests, you will need to install all required services (RabbitMQ, Redis, Memcache, MongoDB) and export these environment variables:
-
-```sh
-export AMQP_URL=amqp://guest:guest@localhost:5672/
-export REDIS_URL=localhost:6379
-export MEMCACHE_URL=localhost:11211
-export MONGODB_URL=localhost:27017
-```
-
-To run integration tests against an SQS instance, you will need to create a "test_queue" in SQS and export these environment variables:
-
-```sh
-export SQS_URL=https://YOUR_SQS_URL
-export AWS_ACCESS_KEY_ID=YOUR_AWS_ACCESS_KEY_ID
-export AWS_SECRET_ACCESS_KEY=YOUR_AWS_SECRET_ACCESS_KEY
-export AWS_DEFAULT_REGION=YOUR_AWS_DEFAULT_REGION
-```
-
-Then just run:
+Unit tests have no external dependencies:
 
 ```sh
 make test
+(cd v2 && make test)
 ```
 
-If the environment variables are not exported, `make test` will only run unit tests.
+Integration tests only require [Docker](https://www.docker.com/) to be running:
+
+```sh
+make integration-test
+```
+
+All required services (RabbitMQ, Redis, Memcached, MongoDB, an SQS compatible server and a Google Cloud Pub/Sub emulator) are started automatically in containers using [testcontainers-go](https://github.com/testcontainers/testcontainers-go), and removed when tests finish. The first run takes longer as it needs to download the images.
+
+Integration tests live in a separate Go module in the `integration-tests` directory, so their dependencies are not added to projects using machinery. To run a single test:
+
+```sh
+cd integration-tests
+go test ./v2 -run TestAmqpAmqp -v
+```
