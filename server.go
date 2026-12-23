@@ -172,7 +172,7 @@ func (server *Server) SendTaskWithContext(ctx context.Context, signature *tasks.
 
 	// Set initial task state to PENDING
 	if err := server.backend.SetStatePending(signature); err != nil {
-		return nil, fmt.Errorf("Set state pending error: %s", err)
+		return nil, fmt.Errorf("Set state pending error: %w", err)
 	}
 
 	if server.prePublishHandler != nil {
@@ -180,7 +180,7 @@ func (server *Server) SendTaskWithContext(ctx context.Context, signature *tasks.
 	}
 
 	if err := server.broker.Publish(ctx, signature); err != nil {
-		return nil, fmt.Errorf("Publish message error: %s", err)
+		return nil, fmt.Errorf("Publish message error: %w", err)
 	}
 
 	return result.NewAsyncResult(signature, server.backend), nil
@@ -267,7 +267,7 @@ func (server *Server) SendGroupWithContext(ctx context.Context, group *tasks.Gro
 			}
 
 			if err != nil {
-				errorsChan <- fmt.Errorf("Publish message error: %s", err)
+				errorsChan <- fmt.Errorf("Publish message error: %w", err)
 				return
 			}
 

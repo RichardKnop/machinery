@@ -216,7 +216,7 @@ func (b *Backend) updateState(s *tasks.TaskState) error {
 	// simulate the behavior of json marshal/unmarshal
 	msg, err := json.Marshal(s)
 	if err != nil {
-		return fmt.Errorf("Marshal task state error: %v", err)
+		return fmt.Errorf("Marshal task state error: %w", err)
 	}
 
 	b.mutex.Lock()

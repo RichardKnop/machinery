@@ -256,7 +256,7 @@ func (b *Broker) Publish(ctx context.Context, signature *tasks.Signature) error 
 
 	msg, err := json.Marshal(signature)
 	if err != nil {
-		return fmt.Errorf("JSON marshal error: %s", err)
+		return fmt.Errorf("JSON marshal error: %w", err)
 	}
 
 	conn := b.open()

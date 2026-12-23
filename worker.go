@@ -160,7 +160,7 @@ func (worker *Worker) Process(signature *tasks.Signature) (err error) {
 
 	// Update task state to RECEIVED
 	if err = worker.server.GetBackend().SetStateReceived(signature); err != nil {
-		return fmt.Errorf("Set state to 'received' for task %s returned error: %s", signature.UUID, err)
+		return fmt.Errorf("Set state to 'received' for task %s returned error: %w", signature.UUID, err)
 	}
 
 	// The span belongs to the trace which sent the task. It ends after sending retries and
@@ -189,7 +189,7 @@ func (worker *Worker) Process(signature *tasks.Signature) (err error) {
 
 	// Update task state to STARTED
 	if err = worker.server.GetBackend().SetStateStarted(signature); err != nil {
-		return fmt.Errorf("Set state to 'started' for task %s returned error: %s", signature.UUID, err)
+		return fmt.Errorf("Set state to 'started' for task %s returned error: %w", signature.UUID, err)
 	}
 
 	//Run handler before the task is called
@@ -236,7 +236,7 @@ func (worker *Worker) Process(signature *tasks.Signature) (err error) {
 func (worker *Worker) taskRetry(ctx context.Context, signature *tasks.Signature) error {
 	// Update task state to RETRY
 	if err := worker.server.GetBackend().SetStateRetry(signature); err != nil {
-		return fmt.Errorf("Set state to 'retry' for task %s returned error: %s", signature.UUID, err)
+		return fmt.Errorf("Set state to 'retry' for task %s returned error: %w", signature.UUID, err)
 	}
 
 	// Decrement the retry counter, we won't retry again when there are none left
@@ -270,7 +270,7 @@ func decrementRetryCount(signature *tasks.Signature) {
 func (worker *Worker) retryTaskIn(ctx context.Context, signature *tasks.Signature, retryIn time.Duration) error {
 	// Update task state to RETRY
 	if err := worker.server.GetBackend().SetStateRetry(signature); err != nil {
-		return fmt.Errorf("Set state to 'retry' for task %s returned error: %s", signature.UUID, err)
+		return fmt.Errorf("Set state to 'retry' for task %s returned error: %w", signature.UUID, err)
 	}
 
 	decrementRetryCount(signature)
@@ -291,7 +291,7 @@ func (worker *Worker) retryTaskIn(ctx context.Context, signature *tasks.Signatur
 func (worker *Worker) taskSucceeded(ctx context.Context, signature *tasks.Signature, taskResults []*tasks.TaskResult) error {
 	// Update task state to SUCCESS
 	if err := worker.server.GetBackend().SetStateSuccess(signature, taskResults); err != nil {
-		return fmt.Errorf("Set state to 'success' for task %s returned error: %s", signature.UUID, err)
+		return fmt.Errorf("Set state to 'success' for task %s returned error: %w", signature.UUID, err)
 	}
 
 	// Log human readable results of the processed task
@@ -338,7 +338,7 @@ func (worker *Worker) taskSucceeded(ctx context.Context, signature *tasks.Signat
 		signature.GroupTaskCount,
 	)
 	if err != nil {
-		return fmt.Errorf("Completed check for group %s returned error: %s", signature.GroupUUID, err)
+		return fmt.Errorf("Completed check for group %s returned error: %w", signature.GroupUUID, err)
 	}
 
 	// If the group has not yet completed, just return
@@ -349,7 +349,7 @@ func (worker *Worker) taskSucceeded(ctx context.Context, signature *tasks.Signat
 	// Trigger chord callback
 	shouldTrigger, err := worker.server.GetBackend().TriggerChord(signature.GroupUUID)
 	if err != nil {
-		return fmt.Errorf("Triggering chord for group %s returned error: %s", signature.GroupUUID, err)
+		return fmt.Errorf("Triggering chord for group %s returned error: %w", signature.GroupUUID, err)
 	}
 
 	// Chord has already been triggered
@@ -415,7 +415,7 @@ func (worker *Worker) taskSucceeded(ctx context.Context, signature *tasks.Signat
 func (worker *Worker) taskFailed(ctx context.Context, signature *tasks.Signature, taskErr error) error {
 	// Update task state to FAILURE
 	if err := worker.server.GetBackend().SetStateFailure(signature, taskErr.Error()); err != nil {
-		return fmt.Errorf("Set state to 'failure' for task %s returned error: %s", signature.UUID, err)
+		return fmt.Errorf("Set state to 'failure' for task %s returned error: %w", signature.UUID, err)
 	}
 
 	if worker.errorHandler != nil {

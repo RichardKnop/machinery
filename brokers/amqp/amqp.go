@@ -117,7 +117,7 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 		0,     // prefetch size
 		false, // global
 	); err != nil {
-		return b.GetRetry(), fmt.Errorf("Channel qos error: %s", err)
+		return b.GetRetry(), fmt.Errorf("Channel qos error: %w", err)
 	}
 
 	deliveries, err := channel.Consume(
@@ -130,7 +130,7 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 		nil,         // arguments
 	)
 	if err != nil {
-		return b.GetRetry(), fmt.Errorf("Queue consume error: %s", err)
+		return b.GetRetry(), fmt.Errorf("Queue consume error: %w", err)
 	}
 
 	log.Info("Waiting for messages. To exit press CTRL+C")
@@ -199,7 +199,7 @@ func (b *Broker) GetOrOpenConnection(queueName string, queueBindingKey string, e
 			queueBindingArgs,                // queue binding args
 		)
 		if err != nil {
-			return nil, fmt.Errorf("Failed to connect to queue %s: %s", queueName, err)
+			return nil, fmt.Errorf("Failed to connect to queue %s: %w", queueName, err)
 		}
 
 		// Reconnect to the channel if it disconnects/errors out
@@ -258,7 +258,7 @@ func (b *Broker) Publish(ctx context.Context, signature *tasks.Signature) error 
 
 	msg, err := json.Marshal(signature)
 	if err != nil {
-		return fmt.Errorf("JSON marshal error: %s", err)
+		return fmt.Errorf("JSON marshal error: %w", err)
 	}
 
 	queue, bindingKey := b.destinationQueue(signature)
@@ -464,7 +464,7 @@ func (b *Broker) delay(signature *tasks.Signature, delayMs int64) error {
 
 	message, err := json.Marshal(signature)
 	if err != nil {
-		return fmt.Errorf("JSON marshal error: %s", err)
+		return fmt.Errorf("JSON marshal error: %w", err)
 	}
 
 	queueName := b.GetConfig().AMQP.DelayedQueue

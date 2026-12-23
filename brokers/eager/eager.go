@@ -47,14 +47,14 @@ func (eagerBroker *Broker) Publish(ctx context.Context, task *tasks.Signature) e
 	// and unmarshal it back
 	message, err := json.Marshal(task)
 	if err != nil {
-		return fmt.Errorf("JSON marshal error: %s", err)
+		return fmt.Errorf("JSON marshal error: %w", err)
 	}
 
 	signature := new(tasks.Signature)
 	decoder := json.NewDecoder(bytes.NewReader(message))
 	decoder.UseNumber()
 	if err := decoder.Decode(signature); err != nil {
-		return fmt.Errorf("JSON unmarshal error: %s", err)
+		return fmt.Errorf("JSON unmarshal error: %w", err)
 	}
 
 	// blocking call to the task directly

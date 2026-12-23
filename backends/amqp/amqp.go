@@ -330,7 +330,7 @@ func (b *Backend) PurgeGroupMeta(groupUUID string) error {
 func (b *Backend) updateState(taskState *tasks.TaskState) error {
 	message, err := json.Marshal(taskState)
 	if err != nil {
-		return fmt.Errorf("JSON marshal error: %s", err)
+		return fmt.Errorf("JSON marshal error: %w", err)
 	}
 
 	declareQueueArgs := amqp.Table{
@@ -402,7 +402,7 @@ func (b *Backend) markTaskCompleted(signature *tasks.Signature, taskState *tasks
 
 	message, err := json.Marshal(taskState)
 	if err != nil {
-		return fmt.Errorf("JSON marshal error: %s", err)
+		return fmt.Errorf("JSON marshal error: %w", err)
 	}
 
 	conn, channel, queue, confirmsChan, err := b.connectGroupQueue(signature.GroupUUID)

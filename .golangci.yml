@@ -3,6 +3,7 @@ version: "2"
 linters:
   # In addition to the default ones: errcheck, govet, ineffassign, staticcheck and unused
   enable:
+    - errorlint # wrap errors using %w, and compare them using errors.Is and errors.As
     - misspell
   settings:
     errcheck:
