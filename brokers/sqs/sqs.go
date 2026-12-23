@@ -34,7 +34,6 @@ type Broker struct {
 	processingWG sync.WaitGroup // use wait group to make sure task processing completes on interrupt signal
 	consumingMu  sync.RWMutex   // read locked while consuming, there can be several workers
 	service      sqsiface.API
-	queueUrl     *string
 }
 
 // New creates new Broker instance
@@ -70,8 +69,6 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 
 	b.Broker.StartConsuming(consumerTag, concurrency, taskProcessor)
 	qURL := b.getQueueURL(taskProcessor)
-	//save it so that it can be used later when attempting to delete task
-	b.queueUrl = qURL
 
 	deliveries := make(chan *sqs.ReceiveMessageOutput, concurrency)
 	pool := make(chan struct{}, concurrency)
@@ -87,7 +84,7 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 	defer func() {
 		close(stop)
 		for delivery := range deliveries {
-			b.release(delivery)
+			b.release(delivery, qURL)
 		}
 	}()
 
@@ -145,9 +142,9 @@ func (b *Broker) receive(stop <-chan struct{}, qURL *string, deliveries chan<- *
 
 // release makes a message which is not going to be processed available to other consumers
 // straight away, instead of after its visibility timeout
-func (b *Broker) release(delivery *sqs.ReceiveMessageOutput) {
+func (b *Broker) release(delivery *sqs.ReceiveMessageOutput, qURL *string) {
 	_, err := b.service.ChangeMessageVisibility(context.TODO(), &sqs.ChangeMessageVisibilityInput{
-		QueueUrl:          b.defaultQueueURL(),
+		QueueUrl:          qURL,
 		ReceiptHandle:     delivery.Messages[0].ReceiptHandle,
 		VisibilityTimeout: 0,
 	})
@@ -250,11 +247,14 @@ func (b *Broker) consumeOne(delivery *sqs.ReceiveMessageOutput, taskProcessor if
 		return fmt.Errorf("received empty message, the delivery is %v", delivery)
 	}
 
+	// Workers sharing the broker can use different queues
+	qURL := b.getQueueURL(taskProcessor)
+
 	if b.GetConfig().SQS.VisibilityHeartBeat {
 		notify := make(chan struct{})
 		defer close(notify)
 
-		b.visibilityHeartbeat(delivery, notify)
+		b.visibilityHeartbeat(delivery, qURL, notify)
 	}
 
 	sig := new(tasks.Signature)
@@ -263,7 +263,7 @@ func (b *Broker) consumeOne(delivery *sqs.ReceiveMessageOutput, taskProcessor if
 	if err := decoder.Decode(sig); err != nil {
 		log.ERROR.Printf("unmarshal error. the delivery is %v", delivery)
 		// if the unmarshal fails, remove the delivery from the queue
-		if delErr := b.deleteOne(delivery); delErr != nil {
+		if delErr := b.deleteOne(delivery, qURL); delErr != nil {
 			log.ERROR.Printf("error when deleting the delivery. delivery is %v, Error=%s", delivery, delErr)
 		}
 		return err
@@ -276,7 +276,7 @@ func (b *Broker) consumeOne(delivery *sqs.ReceiveMessageOutput, taskProcessor if
 	// and leave the message in the queue
 	if !b.IsTaskRegistered(sig.Name) {
 		if sig.IgnoreWhenTaskNotRegistered {
-			if err := b.deleteOne(delivery); err != nil {
+			if err := b.deleteOne(delivery, qURL); err != nil {
 				log.ERROR.Printf("error when deleting the delivery. delivery is %v, Error=%s", delivery, err)
 			}
 		}
@@ -292,15 +292,14 @@ func (b *Broker) consumeOne(delivery *sqs.ReceiveMessageOutput, taskProcessor if
 		return err
 	}
 	// Delete message after successfully consuming and processing the message
-	if err = b.deleteOne(delivery); err != nil {
+	if err = b.deleteOne(delivery, qURL); err != nil {
 		log.ERROR.Printf("error when deleting the delivery. delivery is %v, Error=%s", delivery, err)
 	}
 	return err
 }
 
 // deleteOne is a method delete a delivery from AWS SQS
-func (b *Broker) deleteOne(delivery *sqs.ReceiveMessageOutput) error {
-	qURL := b.defaultQueueURL()
+func (b *Broker) deleteOne(delivery *sqs.ReceiveMessageOutput, qURL *string) error {
 	_, err := b.service.DeleteMessage(context.TODO(), &sqs.DeleteMessageInput{
 		QueueUrl:      qURL,
 		ReceiptHandle: delivery.Messages[0].ReceiptHandle,
@@ -310,16 +309,6 @@ func (b *Broker) deleteOne(delivery *sqs.ReceiveMessageOutput) error {
 		return err
 	}
 	return nil
-}
-
-// defaultQueueURL is a method returns the default queue url
-func (b *Broker) defaultQueueURL() *string {
-	if b.queueUrl != nil {
-		return b.queueUrl
-	} else {
-		return aws.String(b.GetConfig().Broker + "/" + b.GetConfig().DefaultQueue)
-	}
-
 }
 
 // receiveMessage is a method receives a message from specified queue url
@@ -394,7 +383,7 @@ func (b *Broker) consumeDeliveries(deliveries <-chan *sqs.ReceiveMessageOutput, 
 }
 
 // visibilityHeartbeat is a method that sends a heartbeat signal to AWS SQS to keep a message invisible to other consumers while being processed.
-func (b *Broker) visibilityHeartbeat(delivery *sqs.ReceiveMessageOutput, notify <-chan struct{}) {
+func (b *Broker) visibilityHeartbeat(delivery *sqs.ReceiveMessageOutput, qURL *string, notify <-chan struct{}) {
 	if b.GetConfig().SQS.VisibilityTimeout == nil || *b.GetConfig().SQS.VisibilityTimeout == 0 {
 		return
 	}
@@ -411,7 +400,7 @@ func (b *Broker) visibilityHeartbeat(delivery *sqs.ReceiveMessageOutput, notify 
 			case <-ticker.C:
 				// Extend the delivery visibility timeout
 				_, err := b.service.ChangeMessageVisibility(context.TODO(), &sqs.ChangeMessageVisibilityInput{
-					QueueUrl:          b.defaultQueueURL(),
+					QueueUrl:          qURL,
 					ReceiptHandle:     delivery.Messages[0].ReceiptHandle,
 					VisibilityTimeout: int32(*b.GetConfig().SQS.VisibilityTimeout),
 				})

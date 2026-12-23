@@ -148,11 +148,7 @@ func (b *Broker) ConsumeOneForTest(delivery *awssqs.ReceiveMessageOutput, taskPr
 }
 
 func (b *Broker) DeleteOneForTest(delivery *awssqs.ReceiveMessageOutput) error {
-	return b.deleteOne(delivery)
-}
-
-func (b *Broker) DefaultQueueURLForTest() *string {
-	return b.defaultQueueURL()
+	return b.deleteOne(delivery, aws.String("queue"))
 }
 
 func (b *Broker) ReceiveMessageForTest(qURL *string) (*awssqs.ReceiveMessageOutput, error) {
