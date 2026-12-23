@@ -47,6 +47,7 @@ Machinery is an asynchronous task queue/job queue based on distributed message p
   * [From v2.0.16 or older](#from-v2016-or-older)
 * [Development](#development)
   * [Testing](#testing)
+* [License](#license)
 
 ### First Steps
 
@@ -1207,3 +1208,13 @@ Code is checked using [golangci-lint](https://golangci-lint.run/), which also fo
 make lint
 make fmt
 ```
+
+### License
+
+Machinery is available under the [Mozilla Public License 2.0](LICENSE). In short:
+
+* You can use it in commercial and closed source applications. Your own code does not have to be published, or use the same license.
+* If you distribute an application containing Machinery, tell its users where to get the source code of Machinery. A link to this repository is enough if you have not changed it.
+* If you change files of Machinery and distribute the result, those files have to be available under the same license.
+
+This summary is not legal advice, only the license itself applies. Mozilla answers common questions in its [FAQ](https://www.mozilla.org/en-US/MPL/2.0/FAQ/).
