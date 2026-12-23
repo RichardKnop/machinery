@@ -15,6 +15,7 @@ import (
 	"github.com/RichardKnop/machinery/v2/config"
 	eagerlock "github.com/RichardKnop/machinery/v2/locks/eager"
 	"github.com/RichardKnop/machinery/v2/retry"
+	"github.com/RichardKnop/machinery/v2/tasks"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awssqs "github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/aws/aws-sdk-go-v2/service/sqs/types"
@@ -51,25 +52,10 @@ func TestPrivateFunc_continueReceivingMessages(t *testing.T) {
 
 	qURL := broker.DefaultQueueURLForTest()
 	deliveries := make(chan *awssqs.ReceiveMessageOutput)
-	firstStep := make(chan int)
-	nextStep := make(chan int)
-	go func() {
-		stopReceivingChan := broker.GetStopReceivingChanForTest()
-		firstStep <- 1
-		stopReceivingChan <- 1
-	}()
 
-	var (
-		whetherContinue bool
-		err             error
-	)
-	<-firstStep
 	// Test the case that a signal was received from stopReceivingChan
-	go func() {
-		whetherContinue, err = broker.ContinueReceivingMessagesForTest(qURL, deliveries)
-		nextStep <- 1
-	}()
-	<-nextStep
+	broker.GetStopReceivingChanForTest() <- 1
+	whetherContinue, err := broker.ContinueReceivingMessagesForTest(qURL, deliveries)
 	assert.False(t, whetherContinue)
 	assert.Nil(t, err)
 
@@ -372,6 +358,87 @@ func TestPrivateFunc_consumeWithConcurrency(t *testing.T) {
 	}
 }
 
+func TestPublishRoundsDelayUp(t *testing.T) {
+	for _, tc := range []struct {
+		delay    time.Duration
+		expected int32
+	}{
+		{-time.Second, 0},
+		{100 * time.Millisecond, 1},
+		{1500 * time.Millisecond, 2},
+		{15 * time.Minute, 900}, // maximum supported by SQS
+	} {
+		t.Run(tc.delay.String(), func(t *testing.T) {
+			client := new(MockSQSAPI)
+			client.On("SendMessage", mock.Anything).Return(&awssqs.SendMessageOutput{MessageId: aws.String("id")}, nil)
+			cfg := sqs.NewTestConfig()
+			cfg.SQS.Client = client
+
+			eta := time.Now().UTC().Add(tc.delay)
+			require.NoError(t, sqs.NewTestBroker(cfg).Publish(context.Background(), &tasks.Signature{ETA: &eta}))
+
+			input := client.Calls[0].Arguments.Get(0).(*awssqs.SendMessageInput)
+			assert.Equal(t, tc.expected, input.DelaySeconds)
+		})
+	}
+}
+
+func TestStartConsumingWithUnlimitedConcurrency(t *testing.T) {
+	const parallel = 5
+
+	client := new(MockSQSAPI)
+	client.On("ReceiveMessage", mock.Anything).After(time.Millisecond).Return(&awssqs.ReceiveMessageOutput{
+		Messages: []types.Message{{Body: aws.String(`{"Name": "test-task"}`)}},
+	}, nil)
+	client.On("DeleteMessage", mock.Anything).Return(&awssqs.DeleteMessageOutput{}, nil)
+
+	cfg := sqs.NewTestConfig()
+	cfg.SQS.Client = client
+	broker := sqs.NewTestBroker(cfg)
+	server := machinery.NewServer(cfg, broker, eagerbck.New(), eagerlock.New())
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	require.NoError(t, server.RegisterTask("test-task", func() error {
+		select {
+		case started <- struct{}{}:
+		case <-release:
+		}
+		<-release
+		return nil
+	}))
+
+	consuming := make(chan struct{})
+	go func() {
+		defer close(consuming)
+		broker.StartConsuming("test", 0, server.NewWorker("test", 0))
+	}()
+
+	// None of the tasks can finish yet, so all of them have to run at the same time
+	for i := 0; i < parallel; i++ {
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("only %d tasks running in parallel, expected %d", i, parallel)
+		}
+	}
+	close(release)
+
+	// Messages keep coming, it must be possible to stop regardless
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		broker.StopConsuming()
+	}()
+	for _, c := range []chan struct{}{stopped, consuming} {
+		select {
+		case <-c:
+		case <-time.After(5 * time.Second):
+			t.Fatal("broker did not stop in time")
+		}
+	}
+}
+
 // MockSQSAPI is a mock implementation of the sqsiface.SQSAPI interface
 type MockSQSAPI struct {
 	mock.Mock
@@ -382,6 +449,11 @@ type MockSQSAPI struct {
 func (m *MockSQSAPI) ReceiveMessage(ctx context.Context, input *awssqs.ReceiveMessageInput, opts ...func(*awssqs.Options)) (*awssqs.ReceiveMessageOutput, error) {
 	args := m.Called(input)
 	return args.Get(0).(*awssqs.ReceiveMessageOutput), args.Error(1)
+}
+
+func (m *MockSQSAPI) SendMessage(ctx context.Context, input *awssqs.SendMessageInput, opts ...func(*awssqs.Options)) (*awssqs.SendMessageOutput, error) {
+	args := m.Called(input)
+	return args.Get(0).(*awssqs.SendMessageOutput), args.Error(1)
 }
 
 func (m *MockSQSAPI) DeleteMessage(ctx context.Context, input *awssqs.DeleteMessageInput, opts ...func(*awssqs.Options)) (*awssqs.DeleteMessageOutput, error) {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -55,7 +56,8 @@ func New(cnf *config.Config) (iface.Broker, error) {
 	return b, nil
 }
 
-// StartConsuming enters a loop and waits for incoming messages
+// StartConsuming enters a loop and waits for incoming messages. The number of tasks
+// processed at the same time is not limited if concurrency is 0.
 func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcessor iface.TaskProcessor) (bool, error) {
 	b.Broker.StartConsuming(consumerTag, concurrency, taskProcessor)
 	qURL := b.getQueueURL(taskProcessor)
@@ -78,26 +80,43 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 		log.INFO.Printf("[*] Waiting for messages on queue: %s. To exit press CTRL+C\n", *qURL)
 
 		for {
-			select {
-			// A way to stop this goroutine from b.StopConsuming
-			case <-b.stopReceivingChan:
-				close(deliveries)
-				return
-			case <-pool:
-				output, err := b.receiveMessage(qURL)
-				if err == nil && len(output.Messages) > 0 {
-					deliveries <- output
-
-				} else {
-					//return back to pool right away
-					pool <- struct{}{}
-					if err != nil {
-						log.ERROR.Printf("Queue consume error: %s", err)
-					}
-
+			if concurrency > 0 {
+				select {
+				// A way to stop this goroutine from b.StopConsuming
+				case <-b.stopReceivingChan:
+					close(deliveries)
+					return
+				case <-pool:
+				}
+			} else {
+				select {
+				case <-b.stopReceivingChan:
+					close(deliveries)
+					return
+				default:
 				}
 			}
 
+			output, err := b.receiveMessage(qURL)
+			if err != nil {
+				log.ERROR.Printf("Queue consume error: %s", err)
+			}
+			if err != nil || len(output.Messages) == 0 {
+				if concurrency > 0 {
+					//return back to pool right away
+					pool <- struct{}{}
+				}
+				continue
+			}
+
+			select {
+			case deliveries <- output:
+			// Nothing reads deliveries once consuming stops. The message was not deleted, so it
+			// will be received again after its visibility timeout.
+			case <-b.stopReceivingChan:
+				close(deliveries)
+				return
+			}
 		}
 	}()
 
@@ -159,7 +178,8 @@ func (b *Broker) Publish(ctx context.Context, signature *tasks.Signature) error 
 			if delay > maxAWSSQSDelay {
 				return errors.New("Max AWS SQS delay exceeded")
 			}
-			MsgInput.DelaySeconds = int32(delay.Seconds())
+			// Delays are in whole seconds, round up so that the task never runs before its ETA
+			MsgInput.DelaySeconds = int32(math.Ceil(delay.Seconds()))
 		}
 	}
 

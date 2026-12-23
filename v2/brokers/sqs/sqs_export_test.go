@@ -125,7 +125,7 @@ func NewTestBroker(cnf *config.Config) *Broker {
 		service:           svc,
 		processingWG:      sync.WaitGroup{},
 		receivingWG:       sync.WaitGroup{},
-		stopReceivingChan: make(chan int),
+		stopReceivingChan: make(chan int, 1), // buffered, so that tests can stop it in advance
 	}
 }
 
