@@ -43,9 +43,42 @@ func New(cnf *config.Config) iface.Backend {
 	return &Backend{Backend: common.NewBackend(cnf), AMQPConnector: common.AMQPConnector{}}
 }
 
-// InitGroup creates and saves a group meta data object
+// InitGroup creates the queue keeping states of completed tasks in the group. RabbitMQ can
+// return an error if it is first declared by several tasks finishing at the same time.
 func (b *Backend) InitGroup(groupUUID string, taskUUIDs []string) error {
-	return nil
+	conn, channel, _, _, err := b.connectGroupQueue(groupUUID)
+	if err != nil {
+		return err
+	}
+
+	return b.Close(channel, conn)
+}
+
+// connectGroupQueue declares the queue keeping states of completed tasks in a group
+func (b *Backend) connectGroupQueue(groupUUID string) (*amqp.Connection, *amqp.Channel, amqp.Queue, <-chan amqp.Confirmation, error) {
+	declareQueueArgs := amqp.Table{
+		// Time in milliseconds
+		// after that message will expire
+		"x-message-ttl": int32(b.getExpiresIn()),
+		// Time after that the queue will be deleted.
+		"x-expires": int32(b.getExpiresIn()),
+	}
+	conn, channel, queue, confirmsChan, _, err := b.Connect(
+		b.GetConfig().ResultBackend,
+		"",
+		b.GetConfig().TLSConfig,
+		b.GetConfig().AMQP.Exchange,     // exchange name
+		b.GetConfig().AMQP.ExchangeType, // exchange type
+		groupUUID,                       // queue name
+		true,                            // queue durable
+		true,                            // queue delete when unused
+		groupUUID,                       // queue binding key
+		nil,                             // exchange declare args
+		declareQueueArgs,                // queue declare args
+		nil,                             // queue binding args
+	)
+
+	return conn, channel, queue, confirmsChan, err
 }
 
 // GroupCompleted returns true if all tasks in a group finished
@@ -367,27 +400,7 @@ func (b *Backend) markTaskCompleted(signature *tasks.Signature, taskState *tasks
 		return fmt.Errorf("JSON marshal error: %s", err)
 	}
 
-	declareQueueArgs := amqp.Table{
-		// Time in milliseconds
-		// after that message will expire
-		"x-message-ttl": int32(b.getExpiresIn()),
-		// Time after that the queue will be deleted.
-		"x-expires": int32(b.getExpiresIn()),
-	}
-	conn, channel, queue, confirmsChan, _, err := b.Connect(
-		b.GetConfig().ResultBackend,
-		"",
-		b.GetConfig().TLSConfig,
-		b.GetConfig().AMQP.Exchange,     // exchange name
-		b.GetConfig().AMQP.ExchangeType, // exchange type
-		signature.GroupUUID,             // queue name
-		true,                            // queue durable
-		true,                            // queue delete when unused
-		signature.GroupUUID,             // queue binding key
-		nil,                             // exchange declare args
-		declareQueueArgs,                // queue declare args
-		nil,                             // queue binding args
-	)
+	conn, channel, queue, confirmsChan, err := b.connectGroupQueue(signature.GroupUUID)
 	if err != nil {
 		return err
 	}

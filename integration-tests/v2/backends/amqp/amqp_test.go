@@ -9,6 +9,7 @@ import (
 	"github.com/RichardKnop/machinery/v2/backends/amqp"
 	"github.com/RichardKnop/machinery/v2/config"
 	"github.com/RichardKnop/machinery/v2/tasks"
+	amqp091 "github.com/rabbitmq/amqp091-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -190,4 +191,23 @@ func TestGroupTaskStatesReadOnce(t *testing.T) {
 	// The queue is gone
 	_, err := backend.GroupTaskStates(groupUUID, taskCount)
 	assert.ErrorIs(t, err, amqp.ErrGroupStatesConsumed)
+}
+
+// RabbitMQ can return an error if the queue of a group is first declared by several tasks at once
+func TestInitGroupCreatesQueue(t *testing.T) {
+	const groupUUID = "testInitGroupUUID"
+
+	cnf := newConfig(t)
+	backend := amqp.New(cnf)
+	require.NoError(t, backend.InitGroup(groupUUID, nil))
+	defer func() { assert.NoError(t, backend.PurgeGroupMeta(groupUUID)) }()
+
+	conn, err := amqp091.Dial(cnf.ResultBackend)
+	require.NoError(t, err)
+	defer conn.Close()
+	channel, err := conn.Channel()
+	require.NoError(t, err)
+
+	_, err = channel.QueueDeclarePassive(groupUUID, true, true, false, false, nil)
+	assert.NoError(t, err, "queue has to exist before tasks of the group finish")
 }
