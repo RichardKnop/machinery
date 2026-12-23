@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,6 +26,10 @@ import (
 )
 
 const defaultRedisDelayedTasksKey = "delayed_tasks"
+
+var errInvalidScanCount = errors.New("Count has to be greater than 0")
+
+var _ iface.DelayedTaskScanner = (*Broker)(nil)
 
 // Broker represents a Redis broker
 type Broker struct {
@@ -297,6 +303,50 @@ func (b *Broker) GetDelayedTasks() ([]*tasks.Signature, error) {
 		taskSignatures[i] = signature
 	}
 	return taskSignatures, nil
+}
+
+// ScanDelayedTasks returns some of the delayed tasks, see iface.DelayedTaskScanner
+func (b *Broker) ScanDelayedTasks(cursor uint64, count int) ([]*tasks.Signature, uint64, error) {
+	if count < 1 {
+		return nil, 0, errInvalidScanCount
+	}
+
+	conn := b.open()
+	defer conn.Close()
+
+	reply, err := redis.Values(conn.Do("ZSCAN", b.redisDelayedTasksKey, cursor, "COUNT", count))
+	if err != nil {
+		return nil, 0, err
+	}
+
+	var (
+		nextCursor uint64
+		entries    []string
+	)
+	if _, err := redis.Scan(reply, &nextCursor, &entries); err != nil {
+		return nil, 0, err
+	}
+
+	signatures, err := decodeScannedTasks(entries)
+	if err != nil {
+		return nil, 0, err
+	}
+	return signatures, nextCursor, nil
+}
+
+// decodeScannedTasks decodes the reply of ZSCAN, in which each task is followed by its score
+func decodeScannedTasks(entries []string) ([]*tasks.Signature, error) {
+	signatures := make([]*tasks.Signature, 0, len(entries)/2)
+	for i := 0; i+1 < len(entries); i += 2 {
+		signature := new(tasks.Signature)
+		decoder := json.NewDecoder(strings.NewReader(entries[i]))
+		decoder.UseNumber()
+		if err := decoder.Decode(signature); err != nil {
+			return nil, err
+		}
+		signatures = append(signatures, signature)
+	}
+	return signatures, nil
 }
 
 // consume takes delivered messages from the channel and manages a worker pool

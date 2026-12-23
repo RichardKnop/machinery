@@ -21,6 +21,8 @@ import (
 	"github.com/RichardKnop/machinery/v2/tasks"
 )
 
+var _ iface.DelayedTaskScanner = (*BrokerGR)(nil)
+
 // BrokerGR represents a Redis broker
 type BrokerGR struct {
 	common.Broker
@@ -293,6 +295,24 @@ func (b *BrokerGR) GetDelayedTasks() ([]*tasks.Signature, error) {
 		taskSignatures[i] = signature
 	}
 	return taskSignatures, nil
+}
+
+// ScanDelayedTasks returns some of the delayed tasks, see iface.DelayedTaskScanner
+func (b *BrokerGR) ScanDelayedTasks(cursor uint64, count int) ([]*tasks.Signature, uint64, error) {
+	if count < 1 {
+		return nil, 0, errInvalidScanCount
+	}
+
+	entries, nextCursor, err := b.rclient.ZScan(context.Background(), b.redisDelayedTasksKey, cursor, "", int64(count)).Result()
+	if err != nil {
+		return nil, 0, err
+	}
+
+	signatures, err := decodeScannedTasks(entries)
+	if err != nil {
+		return nil, 0, err
+	}
+	return signatures, nextCursor, nil
 }
 
 // consume takes delivered messages from the channel and manages a worker pool
