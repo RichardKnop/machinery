@@ -26,7 +26,15 @@ import (
 	"github.com/RichardKnop/machinery/v2/tasks"
 )
 
-const defaultRedisDelayedTasksKey = "delayed_tasks"
+const (
+	defaultRedisDelayedTasksKey = "delayed_tasks"
+
+	// defaultReadTimeout is used if the configuration does not have one
+	defaultReadTimeout = 15 * time.Second
+
+	// errorPause is how long to wait after failing to receive tasks, before trying again
+	errorPause = time.Second
+)
 
 var errInvalidScanCount = errors.New("Count has to be greater than 0")
 
@@ -93,7 +101,7 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 	// Ping the server to make sure connection is live
 	_, err := conn.Do("PING")
 	if err != nil {
-		b.GetRetryFunc()(b.GetRetryStopChan())
+		b.GetRetryFunc()(b.GetStopChan())
 
 		// Return err if retry is still true.
 		// If retry is false, broker.StopConsuming() has been called and
@@ -105,11 +113,23 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 		return b.GetRetry(), errs.ErrConsumerStopped
 	}
 
+	b.ResetRetryFunc()
+
 	// Messages are only received once there is a slot to run them, so they stay available to
 	// other workers until then
 	pool := b.pools.Get(taskProcessor, concurrency)
 	deliveries := make(chan []byte)
 	stopConsumer := make(chan struct{})
+	errorsChan := make(chan error, 1)
+
+	// pause waits before trying again after an error, unless consuming is stopped
+	pause := func() {
+		select {
+		case <-b.GetStopChan():
+		case <-stopConsumer:
+		case <-time.After(errorPause):
+		}
+	}
 
 	// A receiving goroutine keeps popping messages from the queue by BLPOP
 	go func() {
@@ -139,9 +159,24 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 			}
 
 			var task []byte
+			var err error
 			if taskProcessor.PreConsumeHandler() {
-				//TODO: should this error be ignored?
-				task, _ = b.nextTask(getQueue(b.GetConfig(), taskProcessor))
+				task, err = b.nextTask(getQueue(b.GetConfig(), taskProcessor))
+			}
+			if err != nil && !errors.Is(err, redis.ErrNil) {
+				pool <- struct{}{}
+				pause()
+
+				// Makes the worker connect again
+				select {
+				case errorsChan <- fmt.Errorf("Receive message error: %w", err):
+				default: // a task failed at the same time
+				}
+				select {
+				case <-b.GetStopChan():
+				case <-stopConsumer:
+				}
+				return
 			}
 			if len(task) == 0 {
 				pool <- struct{}{}
@@ -167,6 +202,11 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 			default:
 				task, err := b.nextDelayedTask(b.redisDelayedTasksKey)
 				if err != nil {
+					// There are no tasks, or another worker took it
+					if !errors.Is(err, redis.ErrNil) {
+						log.Warn("Failed to receive delayed tasks", "error", err)
+						pause()
+					}
 					continue
 				}
 
@@ -185,7 +225,7 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 		}
 	}()
 
-	err = b.consume(deliveries, pool, taskProcessor, stopConsumer)
+	err = b.consume(deliveries, pool, taskProcessor, stopConsumer, errorsChan)
 	// Waiting for the delayed tasks goroutine, so it does not keep running after a restart
 	<-delayedDone
 	if err != nil {
@@ -354,12 +394,11 @@ func decodeScannedTasks(entries []string) ([]*tasks.Signature, error) {
 }
 
 // consume runs a task for each delivered message. Its slot was taken from the pool when it was
-// received, and is returned once the task has finished
-func (b *Broker) consume(deliveries <-chan []byte, pool chan struct{}, taskProcessor iface.TaskProcessor, stopConsumer chan struct{}) error {
-	// Only the first error is returned. It stays in the channel until it is read, so tasks
-	// failing after that never have to wait
-	errorsChan := make(chan error, 1)
-
+// received, and is returned once the task has finished.
+//
+// Only the first error is returned. It stays in errorsChan until it is read, so tasks failing after
+// that never have to wait.
+func (b *Broker) consume(deliveries <-chan []byte, pool chan struct{}, taskProcessor iface.TaskProcessor, stopConsumer chan struct{}, errorsChan chan error) error {
 	for {
 		select {
 		case err := <-errorsChan:
@@ -447,7 +486,13 @@ func (b *Broker) nextTask(queue string) (result []byte, err error) {
 	//   math.Ceil(0.2) --> 1 (timeout after 1 second)
 	pollPeriodSeconds := math.Ceil(pollPeriod.Seconds())
 
-	items, err := redis.ByteSlices(conn.Do("BLPOP", queue, pollPeriodSeconds))
+	// The reply takes up to the poll period, in addition to the usual timeout
+	readTimeout := defaultReadTimeout
+	if cnf := b.GetConfig().Redis; cnf != nil && cnf.ReadTimeout > 0 {
+		readTimeout = time.Duration(cnf.ReadTimeout) * time.Second
+	}
+	timeout := time.Duration(pollPeriodSeconds)*time.Second + readTimeout
+	items, err := redis.ByteSlices(redis.DoWithTimeout(conn, timeout, "BLPOP", queue, pollPeriodSeconds))
 	if err != nil {
 		return []byte{}, err
 	}

@@ -31,6 +31,19 @@ func (rc *RedisConnector) NewPool(socketPath, host, username, password string, d
 	if cnf == nil {
 		cnf = defaultConfig
 	}
+	// There would be no timeout otherwise, so commands never return if the connection is lost
+	timeouts := *cnf
+	cnf = &timeouts
+	for timeout, value := range map[*int]int{
+		&cnf.ReadTimeout:    defaultConfig.ReadTimeout,
+		&cnf.WriteTimeout:   defaultConfig.WriteTimeout,
+		&cnf.ConnectTimeout: defaultConfig.ConnectTimeout,
+	} {
+		if *timeout == 0 {
+			*timeout = value
+		}
+	}
+
 	return &redis.Pool{
 		MaxIdle:     cnf.MaxIdle,
 		IdleTimeout: time.Duration(cnf.IdleTimeout) * time.Second,

@@ -92,7 +92,7 @@ func (b *BrokerGR) StartConsuming(consumerTag string, concurrency int, taskProce
 	// Ping the server to make sure connection is live
 	_, err := b.rclient.Ping(context.Background()).Result()
 	if err != nil {
-		b.GetRetryFunc()(b.GetRetryStopChan())
+		b.GetRetryFunc()(b.GetStopChan())
 
 		// Return err if retry is still true.
 		// If retry is false, broker.StopConsuming() has been called and
@@ -104,11 +104,23 @@ func (b *BrokerGR) StartConsuming(consumerTag string, concurrency int, taskProce
 		return b.GetRetry(), errs.ErrConsumerStopped
 	}
 
+	b.ResetRetryFunc()
+
 	// Messages are only received once there is a slot to run them, so they stay available to
 	// other workers until then
 	pool := b.pools.Get(taskProcessor, concurrency)
 	deliveries := make(chan []byte)
 	stopConsumer := make(chan struct{})
+	errorsChan := make(chan error, 1)
+
+	// pause waits before trying again after an error, unless consuming is stopped
+	pause := func() {
+		select {
+		case <-b.GetStopChan():
+		case <-stopConsumer:
+		case <-time.After(errorPause):
+		}
+	}
 
 	// A receiving goroutine keeps popping messages from the queue by BLPOP
 	go func() {
@@ -138,9 +150,24 @@ func (b *BrokerGR) StartConsuming(consumerTag string, concurrency int, taskProce
 			}
 
 			var task []byte
+			var err error
 			if taskProcessor.PreConsumeHandler() {
-				//TODO: should this error be ignored?
-				task, _ = b.nextTask(getQueueGR(b.GetConfig(), taskProcessor))
+				task, err = b.nextTask(getQueueGR(b.GetConfig(), taskProcessor))
+			}
+			if err != nil && !errors.Is(err, redis.Nil) {
+				pool <- struct{}{}
+				pause()
+
+				// Makes the worker connect again
+				select {
+				case errorsChan <- fmt.Errorf("Receive message error: %w", err):
+				default: // a task failed at the same time
+				}
+				select {
+				case <-b.GetStopChan():
+				case <-stopConsumer:
+				}
+				return
 			}
 			if len(task) == 0 {
 				pool <- struct{}{}
@@ -166,6 +193,11 @@ func (b *BrokerGR) StartConsuming(consumerTag string, concurrency int, taskProce
 			default:
 				task, err := b.nextDelayedTask(b.redisDelayedTasksKey)
 				if err != nil {
+					// There are no tasks, or another worker took it
+					if !errors.Is(err, redis.Nil) && !errors.Is(err, redis.TxFailedErr) {
+						log.Warn("Failed to receive delayed tasks", "error", err)
+						pause()
+					}
 					continue
 				}
 
@@ -184,7 +216,7 @@ func (b *BrokerGR) StartConsuming(consumerTag string, concurrency int, taskProce
 		}
 	}()
 
-	err = b.consume(deliveries, pool, taskProcessor, stopConsumer)
+	err = b.consume(deliveries, pool, taskProcessor, stopConsumer, errorsChan)
 	// Waiting for the delayed tasks goroutine, so it does not keep running after a restart
 	<-delayedDone
 	if err != nil {
@@ -309,12 +341,11 @@ func (b *BrokerGR) ScanDelayedTasks(cursor uint64, count int) ([]*tasks.Signatur
 }
 
 // consume runs a task for each delivered message. Its slot was taken from the pool when it was
-// received, and is returned once the task has finished
-func (b *BrokerGR) consume(deliveries <-chan []byte, pool chan struct{}, taskProcessor iface.TaskProcessor, stopConsumer chan struct{}) error {
-	// Only the first error is returned. It stays in the channel until it is read, so tasks
-	// failing after that never have to wait
-	errorsChan := make(chan error, 1)
-
+// received, and is returned once the task has finished.
+//
+// Only the first error is returned. It stays in errorsChan until it is read, so tasks failing after
+// that never have to wait.
+func (b *BrokerGR) consume(deliveries <-chan []byte, pool chan struct{}, taskProcessor iface.TaskProcessor, stopConsumer chan struct{}, errorsChan chan error) error {
 	for {
 		select {
 		case err := <-errorsChan:
