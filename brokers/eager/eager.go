@@ -9,6 +9,7 @@ import (
 
 	"github.com/RichardKnop/machinery/v2/brokers/iface"
 	"github.com/RichardKnop/machinery/v2/common"
+	"github.com/RichardKnop/machinery/v2/config"
 	"github.com/RichardKnop/machinery/v2/tasks"
 )
 
@@ -20,7 +21,7 @@ type Broker struct {
 
 // New creates new Broker instance
 func New() iface.Broker {
-	return new(Broker)
+	return &Broker{Broker: common.NewBroker(new(config.Config))}
 }
 
 // Mode interface with methods specific for this broker
@@ -28,14 +29,11 @@ type Mode interface {
 	AssignWorker(p iface.TaskProcessor)
 }
 
-// StartConsuming enters a loop and waits for incoming messages
+// StartConsuming waits until StopConsuming is called. There are no messages to receive, as
+// Publish runs tasks straight away.
 func (eagerBroker *Broker) StartConsuming(consumerTag string, concurrency int, p iface.TaskProcessor) (bool, error) {
-	return true, nil
-}
-
-// StopConsuming quits the loop
-func (eagerBroker *Broker) StopConsuming() {
-	// do nothing
+	<-eagerBroker.GetStopChan()
+	return eagerBroker.GetRetry(), nil
 }
 
 // Publish places a new message on the default queue
