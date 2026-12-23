@@ -8,6 +8,7 @@ import (
 	"math"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-redsync/redsync/v4"
@@ -32,10 +33,9 @@ type Broker struct {
 	username     string
 	password     string
 	db           int
-	pool         *redis.Pool
-	consumingWG  sync.WaitGroup // wait group to make sure whole consumption completes
-	processingWG sync.WaitGroup // use wait group to make sure task processing completes
-	delayedWG    sync.WaitGroup
+	pool         atomic.Pointer[redis.Pool] // created on first use, which can be while stopping
+	consumingMu  sync.RWMutex               // held for reading while consuming
+	processingWG sync.WaitGroup             // use wait group to make sure task processing completes
 	// If set, path to a socket file overrides hostname
 	socketPath           string
 	redsync              *redsync.Redsync
@@ -63,8 +63,15 @@ func New(cnf *config.Config, host, username, password, socketPath string, db int
 
 // StartConsuming enters a loop and waits for incoming messages
 func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcessor iface.TaskProcessor) (bool, error) {
-	b.consumingWG.Add(1)
-	defer b.consumingWG.Done()
+	b.consumingMu.RLock()
+	defer b.consumingMu.RUnlock()
+
+	select {
+	case <-b.GetStopChan():
+		// Stopped before starting, or while restarting after an error
+		return b.GetRetry(), nil
+	default:
+	}
 
 	if concurrency < 1 {
 		concurrency = runtime.NumCPU() * 2
@@ -142,9 +149,9 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 
 	// A goroutine to watch for delayed tasks and push them to deliveries
 	// channel for consumption by the worker
-	b.delayedWG.Add(1)
+	delayedDone := make(chan struct{})
 	go func() {
-		defer b.delayedWG.Done()
+		defer close(delayedDone)
 
 		for {
 			select {
@@ -176,7 +183,7 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 
 	err = b.consume(deliveries, concurrency, taskProcessor, stopConsumer)
 	// Waiting for the delayed tasks goroutine, so it does not keep running after a restart
-	b.delayedWG.Wait()
+	<-delayedDone
 	if err != nil {
 		return b.GetRetry(), err
 	}
@@ -190,15 +197,17 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 // StopConsuming quits the loop
 func (b *Broker) StopConsuming() {
 	b.Broker.StopConsuming()
-	// Waiting for the delayed tasks goroutine to have stopped
-	b.delayedWG.Wait()
-	// Waiting for consumption to finish
-	b.consumingWG.Wait()
+
+	// Waiting for consuming and the delayed tasks goroutine to have stopped, no more tasks are
+	// started after that
+	b.consumingMu.Lock()
+	defer b.consumingMu.Unlock()
+
 	// Wait for currently processing tasks to finish as well.
 	b.processingWG.Wait()
 
-	if b.pool != nil {
-		if err := b.pool.Close(); err != nil {
+	if pool := b.pool.Load(); pool != nil {
+		if err := pool.Close(); err != nil {
 			log.WARNING.Printf("Failed to close the Redis pool: %s", err)
 		}
 	}
@@ -493,11 +502,12 @@ func (b *Broker) nextDelayedTask(key string) (result []byte, err error) {
 // open returns or creates instance of Redis connection
 func (b *Broker) open() redis.Conn {
 	b.redisOnce.Do(func() {
-		b.pool = b.NewPool(b.socketPath, b.host, b.username, b.password, b.db, b.GetConfig().Redis, b.GetConfig().TLSConfig)
-		b.redsync = redsync.New(redsyncredis.NewPool(b.pool))
+		pool := b.NewPool(b.socketPath, b.host, b.username, b.password, b.db, b.GetConfig().Redis, b.GetConfig().TLSConfig)
+		b.redsync = redsync.New(redsyncredis.NewPool(pool))
+		b.pool.Store(pool)
 	})
 
-	return b.pool.Get()
+	return b.pool.Load().Get()
 }
 
 func getQueue(config *config.Config, taskProcessor iface.TaskProcessor) string {

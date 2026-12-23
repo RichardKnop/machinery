@@ -11,8 +11,6 @@ import (
 )
 
 func TestNewFromEnvironment(t *testing.T) {
-	t.Parallel()
-
 	file, err := os.Open("test.env")
 	if err != nil {
 		t.Fatal(err)
@@ -25,7 +23,7 @@ func TestNewFromEnvironment(t *testing.T) {
 		if len(parts) != 2 {
 			continue
 		}
-		os.Setenv(parts[0], parts[1])
+		t.Setenv(parts[0], parts[1])
 	}
 
 	cnf, err := config.NewFromEnvironment()

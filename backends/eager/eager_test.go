@@ -336,5 +336,7 @@ func (s *EagerBackendTestSuite) getTaskSignature(taskUUID string) *tasks.Signatu
 }
 
 func TestEagerBackendMain(t *testing.T) {
+	t.Parallel()
+
 	suite.Run(t, &EagerBackendTestSuite{})
 }

@@ -46,6 +46,7 @@ func TestNewAWSSQSBroker(t *testing.T) {
 }
 
 func TestPrivateFunc_consume(t *testing.T) {
+	t.Parallel()
 
 	server1 := machinery.NewServer(cnf, eager.New(), eagerbck.New(), eagerlock.New())
 	pool := make(chan struct{})
@@ -63,6 +64,8 @@ func TestPrivateFunc_consume(t *testing.T) {
 }
 
 func TestPrivateFunc_consumeOne(t *testing.T) {
+	t.Parallel()
+
 	server1 := machinery.NewServer(cnf, eager.New(), eagerbck.New(), eagerlock.New())
 	wk := server1.NewWorker("sms_worker", 0)
 	broker := sqs.NewTestBroker(cnf)
@@ -85,6 +88,7 @@ func TestPrivateFunc_consumeOne(t *testing.T) {
 }
 
 func TestPrivateFunc_consumeOneWithVisibilityHeartBeat(t *testing.T) {
+	t.Parallel()
 
 	cfg := sqs.NewTestConfig()
 	cfg.SQS.VisibilityHeartBeat = true
@@ -109,16 +113,18 @@ func TestPrivateFunc_consumeOneWithVisibilityHeartBeat(t *testing.T) {
 
 	wk := server1.NewWorker("sms_worker", 0)
 
-	receiveMessageOutput.Messages = []types.Message{
-		{
-			Body: aws.String(`{"Name": "test-task"}`),
+	delivery := &awssqs.ReceiveMessageOutput{
+		Messages: []types.Message{
+			{
+				Body: aws.String(`{"Name": "test-task"}`),
+			},
 		},
 	}
 
 	mockClient.On("ChangeMessageVisibility", mock.AnythingOfType("*sqs.ChangeMessageVisibilityInput")).Return(&awssqs.ChangeMessageVisibilityOutput{}, nil)
 	mockClient.On("DeleteMessage", mock.AnythingOfType("*sqs.DeleteMessageInput")).Return(&awssqs.DeleteMessageOutput{}, nil)
 
-	err = broker.ConsumeOneForTest(receiveMessageOutput, wk)
+	err = broker.ConsumeOneForTest(delivery, wk)
 	assert.NoError(t, err)
 
 	time.Sleep(time.Duration(*cfg.SQS.VisibilityTimeout) * time.Second)
@@ -128,6 +134,7 @@ func TestPrivateFunc_consumeOneWithVisibilityHeartBeat(t *testing.T) {
 }
 
 func TestPrivateFunc_initializePool(t *testing.T) {
+	t.Parallel()
 
 	broker := sqs.NewTestBroker(cnf)
 
@@ -138,6 +145,7 @@ func TestPrivateFunc_initializePool(t *testing.T) {
 }
 
 func TestPrivateFunc_startConsuming(t *testing.T) {
+	t.Parallel()
 
 	server1 := machinery.NewServer(cnf, eager.New(), eagerbck.New(), eagerlock.New())
 
@@ -156,6 +164,7 @@ func TestPrivateFunc_startConsuming(t *testing.T) {
 }
 
 func TestPrivateFuncDefaultQueueURL(t *testing.T) {
+	t.Parallel()
 
 	broker := sqs.NewTestBroker(cnf)
 
@@ -165,6 +174,7 @@ func TestPrivateFuncDefaultQueueURL(t *testing.T) {
 }
 
 func TestPrivateFunc_receiveMessage(t *testing.T) {
+	t.Parallel()
 
 	broker := sqs.NewTestBroker(cnf)
 
@@ -175,6 +185,7 @@ func TestPrivateFunc_receiveMessage(t *testing.T) {
 }
 
 func TestPrivateFunc_consumeDeliveries(t *testing.T) {
+	t.Parallel()
 
 	concurrency := 0
 	pool := make(chan struct{}, concurrency)
@@ -237,6 +248,7 @@ func TestPrivateFunc_consumeDeliveries(t *testing.T) {
 }
 
 func TestPrivateFunc_deleteOne(t *testing.T) {
+	t.Parallel()
 
 	broker := sqs.NewTestBroker(cnf)
 	errorBroker := sqs.NewTestErrorBroker()
@@ -249,6 +261,7 @@ func TestPrivateFunc_deleteOne(t *testing.T) {
 }
 
 func Test_CustomQueueName(t *testing.T) {
+	t.Parallel()
 
 	server1 := machinery.NewServer(cnf, eager.New(), eagerbck.New(), eagerlock.New())
 
@@ -264,6 +277,7 @@ func Test_CustomQueueName(t *testing.T) {
 }
 
 func TestPrivateFunc_consumeWithConcurrency(t *testing.T) {
+	t.Parallel()
 
 	msg := `{
 			"UUID": "uuid-dummy-task",
@@ -275,6 +289,7 @@ func TestPrivateFunc_consumeWithConcurrency(t *testing.T) {
 	testResp := "47f8b355-5115-4b45-b33a-439016400411"
 	output := make(chan string) // The output channel
 
+	cnf := sqs.NewTestConfig()
 	cnf.ResultBackend = "eager"
 	server1 := machinery.NewServer(cnf, eager.New(), eagerbck.New(), eagerlock.New())
 
@@ -306,7 +321,7 @@ func TestPrivateFunc_consumeWithConcurrency(t *testing.T) {
 	}()
 
 	go func() {
-		err = broker.ConsumeForTest(deliveries, 1, wk, pool)
+		_ = broker.ConsumeForTest(deliveries, 1, wk, pool)
 	}()
 
 	select {
@@ -320,6 +335,8 @@ func TestPrivateFunc_consumeWithConcurrency(t *testing.T) {
 }
 
 func TestPublishRoundsDelayUp(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		delay    time.Duration
 		expected int32
@@ -345,6 +362,8 @@ func TestPublishRoundsDelayUp(t *testing.T) {
 }
 
 func TestStartConsumingWithUnlimitedConcurrency(t *testing.T) {
+	t.Parallel()
+
 	const parallel = 5
 
 	client := new(MockSQSAPI)

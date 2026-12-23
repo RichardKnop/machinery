@@ -8,6 +8,8 @@ import (
 )
 
 func TestFibonacci(t *testing.T) {
+	t.Parallel()
+
 	fibonacci := retry.Fibonacci()
 
 	sequence := []int{
@@ -23,6 +25,8 @@ func TestFibonacci(t *testing.T) {
 }
 
 func TestFibonacciNext(t *testing.T) {
+	t.Parallel()
+
 	assert.Equal(t, 1, retry.FibonacciNext(0))
 	assert.Equal(t, 2, retry.FibonacciNext(1))
 	assert.Equal(t, 5, retry.FibonacciNext(3))

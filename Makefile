@@ -12,11 +12,7 @@ lint:
 	cd integration-tests && golangci-lint run ./...
 
 test:
-	TEST_FAILED= ; \
-	for pkg in ${PACKAGES}; do \
-		go test $$pkg || TEST_FAILED=1; \
-	done; \
-	[ -z "$$TEST_FAILED" ]
+	go test -race ./...
 
 test-with-coverage:
 	echo "" > coverage.out
@@ -31,4 +27,4 @@ test-with-coverage:
 
 # Requires Docker, services are started automatically in containers
 integration-test:
-	cd integration-tests && go test -count=1 -timeout 10m ./...
+	cd integration-tests && go test -race -count=1 -timeout 10m ./...

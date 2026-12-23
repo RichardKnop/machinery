@@ -25,9 +25,8 @@ import (
 type BrokerGR struct {
 	common.Broker
 	rclient              redis.UniversalClient
-	consumingWG          sync.WaitGroup // wait group to make sure whole consumption completes
+	consumingMu          sync.RWMutex   // held for reading while consuming
 	processingWG         sync.WaitGroup // use wait group to make sure task processing completes
-	delayedWG            sync.WaitGroup
 	redisDelayedTasksKey string
 }
 
@@ -83,8 +82,15 @@ func NewGR(cnf *config.Config, addrs []string, db int) iface.Broker {
 
 // StartConsuming enters a loop and waits for incoming messages
 func (b *BrokerGR) StartConsuming(consumerTag string, concurrency int, taskProcessor iface.TaskProcessor) (bool, error) {
-	b.consumingWG.Add(1)
-	defer b.consumingWG.Done()
+	b.consumingMu.RLock()
+	defer b.consumingMu.RUnlock()
+
+	select {
+	case <-b.GetStopChan():
+		// Stopped before starting, or while restarting after an error
+		return b.GetRetry(), nil
+	default:
+	}
 
 	if concurrency < 1 {
 		concurrency = runtime.NumCPU() * 2
@@ -157,9 +163,9 @@ func (b *BrokerGR) StartConsuming(consumerTag string, concurrency int, taskProce
 
 	// A goroutine to watch for delayed tasks and push them to deliveries
 	// channel for consumption by the worker
-	b.delayedWG.Add(1)
+	delayedDone := make(chan struct{})
 	go func() {
-		defer b.delayedWG.Done()
+		defer close(delayedDone)
 
 		for {
 			select {
@@ -191,7 +197,7 @@ func (b *BrokerGR) StartConsuming(consumerTag string, concurrency int, taskProce
 
 	err = b.consume(deliveries, concurrency, taskProcessor, stopConsumer)
 	// Waiting for the delayed tasks goroutine, so it does not keep running after a restart
-	b.delayedWG.Wait()
+	<-delayedDone
 	if err != nil {
 		return b.GetRetry(), err
 	}
@@ -205,10 +211,12 @@ func (b *BrokerGR) StartConsuming(consumerTag string, concurrency int, taskProce
 // StopConsuming quits the loop
 func (b *BrokerGR) StopConsuming() {
 	b.Broker.StopConsuming()
-	// Waiting for the delayed tasks goroutine to have stopped
-	b.delayedWG.Wait()
-	// Waiting for consumption to finish
-	b.consumingWG.Wait()
+
+	// Waiting for consuming and the delayed tasks goroutine to have stopped, no more tasks are
+	// started after that
+	b.consumingMu.Lock()
+	defer b.consumingMu.Unlock()
+
 	// Wait for currently processing tasks to finish as well.
 	b.processingWG.Wait()
 

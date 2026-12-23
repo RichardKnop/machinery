@@ -3,6 +3,8 @@ package dynamodb_test
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"testing"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"github.com/RichardKnop/machinery/v2/backends/dynamodb"
 	"github.com/RichardKnop/machinery/v2/log"
 	"github.com/RichardKnop/machinery/v2/tasks"
+	"github.com/aws/aws-sdk-go-v2/aws"
 	awsdynamodb "github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/stretchr/testify/assert"
@@ -17,26 +20,43 @@ import (
 )
 
 func TestNew(t *testing.T) {
-	// should call t.Skip if not connected to internet
-	backend, err := dynamodb.New(dynamodb.TestCnf)
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"TableNames": ["task_states", "group_metas"]}`))
+	}))
+	defer server.Close()
+
+	cnf := dynamodb.NewTestConfig()
+	cnf.DynamoDB.Client = awsdynamodb.New(awsdynamodb.Options{
+		BaseEndpoint: aws.String(server.URL),
+		Region:       "us-west-2",
+		Credentials:  aws.AnonymousCredentials{},
+	})
+
+	backend, err := dynamodb.New(cnf)
 	require.NoError(t, err)
 	assert.IsType(t, new(dynamodb.Backend), backend)
 }
 
 func TestInitGroup(t *testing.T) {
+	t.Parallel()
+
+	backend := dynamodb.NewTestBackend()
+	errBackend := dynamodb.NewTestErrBackend()
 	groupUUID := "testGroupUUID"
 	taskUUIDs := []string{"testTaskUUID1", "testTaskUUID2", "testTaskUUID3"}
-	log.INFO.Println(dynamodb.TestDynamoDBBackend.GetConfig())
+	log.INFO.Println(backend.GetConfig())
 
-	err := dynamodb.TestDynamoDBBackend.InitGroup(groupUUID, taskUUIDs)
+	err := backend.InitGroup(groupUUID, taskUUIDs)
 	assert.Nil(t, err)
 
-	err = dynamodb.TestErrDynamoDBBackend.InitGroup(groupUUID, taskUUIDs)
+	err = errBackend.InitGroup(groupUUID, taskUUIDs)
 	assert.NotNil(t, err)
 
 	// assert proper TTL value is set in InitGroup()
-	dynamodb.TestDynamoDBBackend.GetConfig().ResultsExpireIn = 3 * 3600 // results should expire after 3 hours
-	client := dynamodb.TestDynamoDBBackend.GetClient().(*dynamodb.TestDynamoDBClient)
+	backend.GetConfig().ResultsExpireIn = 3 * 3600 // results should expire after 3 hours
+	client := backend.GetClient().(*dynamodb.TestDynamoDBClient)
 	// Override DynamoDB PutItem() behavior
 	var isPutItemCalled bool
 	client.PutItemOverride = func(ctx context.Context, input *awsdynamodb.PutItemInput, ops ...func(*awsdynamodb.Options)) (*awsdynamodb.PutItemOutput, error) {
@@ -49,10 +69,9 @@ func TestInitGroup(t *testing.T) {
 
 		return &awsdynamodb.PutItemOutput{}, nil
 	}
-	err = dynamodb.TestDynamoDBBackend.InitGroup(groupUUID, taskUUIDs)
+	err = backend.InitGroup(groupUUID, taskUUIDs)
 	assert.Nil(t, err)
 	assert.True(t, isPutItemCalled)
-	client.ResetOverrides()
 }
 
 func assertTTLValue(t *testing.T, expectedTTLTime time.Time, actualEncodedTTLValue string) {
@@ -63,8 +82,11 @@ func assertTTLValue(t *testing.T, expectedTTLTime time.Time, actualEncodedTTLVal
 }
 
 func TestGroupCompleted(t *testing.T) {
-	client := dynamodb.TestDynamoDBBackend.GetClient().(*dynamodb.TestDynamoDBClient)
-	tableName := dynamodb.TestDynamoDBBackend.GetConfig().DynamoDB.TaskStatesTable
+	t.Parallel()
+
+	backend := dynamodb.NewTestBackend()
+	client := backend.GetClient().(*dynamodb.TestDynamoDBClient)
+	tableName := backend.GetConfig().DynamoDB.TaskStatesTable
 	// Override DynamoDB BatchGetItem() behavior
 	var isBatchGetItemCalled bool
 	client.BatchGetItemOverride = func(ctx context.Context, input *awsdynamodb.BatchGetItemInput, ops ...func(*awsdynamodb.Options)) (*awsdynamodb.BatchGetItemOutput, error) {
@@ -83,27 +105,31 @@ func TestGroupCompleted(t *testing.T) {
 		}, nil
 	}
 	groupUUID := "testGroupUUID"
-	isCompleted, err := dynamodb.TestDynamoDBBackend.GroupCompleted(groupUUID, 3)
+	isCompleted, err := backend.GroupCompleted(groupUUID, 3)
 	assert.Nil(t, err)
 	assert.True(t, isCompleted)
 	assert.True(t, isBatchGetItemCalled)
-	client.ResetOverrides()
 }
 func TestGroupCompletedReturnsError(t *testing.T) {
-	client := dynamodb.TestDynamoDBBackend.GetClient().(*dynamodb.TestDynamoDBClient)
+	t.Parallel()
+
+	backend := dynamodb.NewTestBackend()
+	client := backend.GetClient().(*dynamodb.TestDynamoDBClient)
 	client.BatchGetItemOverride = func(ctx context.Context, input *awsdynamodb.BatchGetItemInput, ops ...func(options *awsdynamodb.Options)) (*awsdynamodb.BatchGetItemOutput, error) {
 		return nil, fmt.Errorf("Simulating error from AWS")
 	}
-	isCompleted, err := dynamodb.TestDynamoDBBackend.GroupCompleted("test", 3)
+	isCompleted, err := backend.GroupCompleted("test", 3)
 	assert.NotNil(t, err)
 	assert.False(t, isCompleted)
-	client.ResetOverrides()
 }
 
 // TestGroupCompletedReturnsFalse tests that the GroupCompleted() returns false when some tasks have not yet finished.
 func TestGroupCompletedReturnsFalse(t *testing.T) {
-	client := dynamodb.TestDynamoDBBackend.GetClient().(*dynamodb.TestDynamoDBClient)
-	tableName := dynamodb.TestDynamoDBBackend.GetConfig().DynamoDB.TaskStatesTable
+	t.Parallel()
+
+	backend := dynamodb.NewTestBackend()
+	client := backend.GetClient().(*dynamodb.TestDynamoDBClient)
+	tableName := backend.GetConfig().DynamoDB.TaskStatesTable
 	// Override DynamoDB BatchGetItem() behavior
 	client.BatchGetItemOverride = func(ctx context.Context, _ *awsdynamodb.BatchGetItemInput, ops ...func(*awsdynamodb.Options)) (*awsdynamodb.BatchGetItemOutput, error) {
 		return &awsdynamodb.BatchGetItemOutput{
@@ -116,16 +142,18 @@ func TestGroupCompletedReturnsFalse(t *testing.T) {
 			},
 		}, nil
 	}
-	isCompleted, err := dynamodb.TestDynamoDBBackend.GroupCompleted("testGroup", 3)
+	isCompleted, err := backend.GroupCompleted("testGroup", 3)
 	assert.Nil(t, err)
 	assert.False(t, isCompleted)
-	client.ResetOverrides()
 }
 
 // TestGroupCompletedReturnsFalse tests that the GroupCompleted() retries the the request until MaxFetchAttempts before returning an error
 func TestGroupCompletedRetries(t *testing.T) {
-	client := dynamodb.TestDynamoDBBackend.GetClient().(*dynamodb.TestDynamoDBClient)
-	tableName := dynamodb.TestDynamoDBBackend.GetConfig().DynamoDB.TaskStatesTable
+	t.Parallel()
+
+	backend := dynamodb.NewTestBackend()
+	client := backend.GetClient().(*dynamodb.TestDynamoDBClient)
+	tableName := backend.GetConfig().DynamoDB.TaskStatesTable
 	// Override DynamoDB BatchGetItem() behavior
 	var countBatchGetItemAPICalls int
 	client.BatchGetItemOverride = func(ctx context.Context, _ *awsdynamodb.BatchGetItemInput, ops ...func(*awsdynamodb.Options)) (*awsdynamodb.BatchGetItemOutput, error) {
@@ -147,16 +175,18 @@ func TestGroupCompletedRetries(t *testing.T) {
 			},
 		}, nil
 	}
-	_, err := dynamodb.TestDynamoDBBackend.GroupCompleted("testGroup", 3)
+	_, err := backend.GroupCompleted("testGroup", 3)
 	assert.NotNil(t, err)
 	assert.Equal(t, dynamodb.MaxFetchAttempts, countBatchGetItemAPICalls)
-	client.ResetOverrides()
 }
 
 // TestGroupCompletedReturnsFalse tests that the GroupCompleted() retries the the request and returns success if all keys are fetched on retries.
 func TestGroupCompletedRetrieSuccess(t *testing.T) {
-	client := dynamodb.TestDynamoDBBackend.GetClient().(*dynamodb.TestDynamoDBClient)
-	tableName := dynamodb.TestDynamoDBBackend.GetConfig().DynamoDB.TaskStatesTable
+	t.Parallel()
+
+	backend := dynamodb.NewTestBackend()
+	client := backend.GetClient().(*dynamodb.TestDynamoDBClient)
+	tableName := backend.GetConfig().DynamoDB.TaskStatesTable
 	// Override DynamoDB BatchGetItem() behavior
 	var countBatchGetItemAPICalls int
 	client.BatchGetItemOverride = func(ctx context.Context, _ *awsdynamodb.BatchGetItemInput, ops ...func(*awsdynamodb.Options)) (*awsdynamodb.BatchGetItemOutput, error) {
@@ -192,16 +222,19 @@ func TestGroupCompletedRetrieSuccess(t *testing.T) {
 			},
 		}, nil
 	}
-	isCompleted, err := dynamodb.TestDynamoDBBackend.GroupCompleted("testGroup", 3)
+	isCompleted, err := backend.GroupCompleted("testGroup", 3)
 	assert.Nil(t, err)
 	assert.True(t, isCompleted)
 	assert.Equal(t, 2, countBatchGetItemAPICalls)
-	client.ResetOverrides()
 }
 
 func TestPrivateFuncGetGroupMeta(t *testing.T) {
+	t.Parallel()
+
+	backend := dynamodb.NewTestBackend()
+	errBackend := dynamodb.NewTestErrBackend()
 	groupUUID := "testGroupUUID"
-	meta, err := dynamodb.TestDynamoDBBackend.GetGroupMetaForTest(groupUUID)
+	meta, err := backend.GetGroupMetaForTest(groupUUID)
 	item := tasks.GroupMeta{
 		GroupUUID:      "testGroupUUID",
 		Lock:           false,
@@ -214,11 +247,15 @@ func TestPrivateFuncGetGroupMeta(t *testing.T) {
 	}
 	assert.Nil(t, err)
 	assert.EqualValues(t, item, *meta)
-	_, err = dynamodb.TestErrDynamoDBBackend.GetGroupMetaForTest(groupUUID)
+	_, err = errBackend.GetGroupMetaForTest(groupUUID)
 	assert.NotNil(t, err)
 }
 
 func TestPrivateFuncUnmarshalTaskStateGetItemResult(t *testing.T) {
+	t.Parallel()
+
+	backend := dynamodb.NewTestBackend()
+	errBackend := dynamodb.NewTestErrBackend()
 	result := awsdynamodb.GetItemOutput{
 		Item: map[string]types.AttributeValue{
 			"Error": &types.AttributeValueMemberNULL{
@@ -259,19 +296,22 @@ func TestPrivateFuncUnmarshalTaskStateGetItemResult(t *testing.T) {
 		State:    tasks.StatePending,
 		Error:    "",
 	}
-	state, err := dynamodb.TestErrDynamoDBBackend.UnmarshalTaskStateGetItemResultForTest(&result)
+	state, err := errBackend.UnmarshalTaskStateGetItemResultForTest(&result)
 	assert.Nil(t, err)
 	assert.EqualValues(t, item, *state)
 
-	_, err = dynamodb.TestDynamoDBBackend.UnmarshalTaskStateGetItemResultForTest(nil)
+	_, err = backend.UnmarshalTaskStateGetItemResultForTest(nil)
 	assert.NotNil(t, err)
 
-	_, err = dynamodb.TestDynamoDBBackend.UnmarshalTaskStateGetItemResultForTest(&invalidResult)
+	_, err = backend.UnmarshalTaskStateGetItemResultForTest(&invalidResult)
 	assert.NotNil(t, err)
 
 }
 
 func TestPrivateFuncUnmarshalGroupMetaGetItemResult(t *testing.T) {
+	t.Parallel()
+
+	errBackend := dynamodb.NewTestErrBackend()
 	result := awsdynamodb.GetItemOutput{
 		Item: map[string]types.AttributeValue{
 			"TaskUUIDs": &types.AttributeValueMemberL{
@@ -336,18 +376,22 @@ func TestPrivateFuncUnmarshalGroupMetaGetItemResult(t *testing.T) {
 			"testTaskUUID3",
 		},
 	}
-	meta, err := dynamodb.TestErrDynamoDBBackend.UnmarshalGroupMetaGetItemResultForTest(&result)
+	meta, err := errBackend.UnmarshalGroupMetaGetItemResultForTest(&result)
 	assert.Nil(t, err)
 	assert.EqualValues(t, item, *meta)
-	_, err = dynamodb.TestErrDynamoDBBackend.UnmarshalGroupMetaGetItemResultForTest(nil)
+	_, err = errBackend.UnmarshalGroupMetaGetItemResultForTest(nil)
 	assert.NotNil(t, err)
 
-	_, err = dynamodb.TestErrDynamoDBBackend.UnmarshalGroupMetaGetItemResultForTest(&invalidResult)
+	_, err = errBackend.UnmarshalGroupMetaGetItemResultForTest(&invalidResult)
 	assert.NotNil(t, err)
 
 }
 
 func TestPrivateFuncSetTaskState(t *testing.T) {
+	t.Parallel()
+
+	backend := dynamodb.NewTestBackend()
+	errBackend := dynamodb.NewTestErrBackend()
 	signature := &tasks.Signature{
 		Name: "Test",
 		Args: []tasks.Arg{
@@ -358,9 +402,9 @@ func TestPrivateFuncSetTaskState(t *testing.T) {
 		},
 	}
 	state := tasks.NewPendingTaskState(signature)
-	err := dynamodb.TestErrDynamoDBBackend.SetTaskStateForTest(state)
+	err := errBackend.SetTaskStateForTest(state)
 	assert.NotNil(t, err)
-	err = dynamodb.TestDynamoDBBackend.SetTaskStateForTest(state)
+	err = backend.SetTaskStateForTest(state)
 	assert.Nil(t, err)
 }
 
@@ -382,11 +426,14 @@ func verifyUpdateInput(t *testing.T, input *awsdynamodb.UpdateItemInput, expecte
 }
 
 func TestSetStateSuccess(t *testing.T) {
+	t.Parallel()
+
+	backend := dynamodb.NewTestBackend()
 	signature := &tasks.Signature{UUID: "testTaskUUID"}
 
 	// assert correct task ID, state and TTL value is set in SetStateSuccess()
-	dynamodb.TestDynamoDBBackend.GetConfig().ResultsExpireIn = 3 * 3600 // results should expire after 3 hours
-	client := dynamodb.TestDynamoDBBackend.GetClient().(*dynamodb.TestDynamoDBClient)
+	backend.GetConfig().ResultsExpireIn = 3 * 3600 // results should expire after 3 hours
+	client := backend.GetClient().(*dynamodb.TestDynamoDBClient)
 	// Override DynamoDB UpdateItem() behavior
 	var isUpdateItemCalled bool
 	client.UpdateItemOverride = func(ctx context.Context, input *awsdynamodb.UpdateItemInput, ops ...func(*awsdynamodb.Options)) (*awsdynamodb.UpdateItemOutput, error) {
@@ -395,18 +442,20 @@ func TestSetStateSuccess(t *testing.T) {
 		return &awsdynamodb.UpdateItemOutput{}, nil
 	}
 
-	err := dynamodb.TestDynamoDBBackend.SetStateSuccess(signature, nil)
+	err := backend.SetStateSuccess(signature, nil)
 	assert.Nil(t, err)
 	assert.True(t, isUpdateItemCalled)
-	client.ResetOverrides()
 }
 
 func TestSetStateFailure(t *testing.T) {
+	t.Parallel()
+
+	backend := dynamodb.NewTestBackend()
 	signature := &tasks.Signature{UUID: "testTaskUUID"}
 
 	// assert correct task ID, state and TTL value is set in SetStateFailure()
-	dynamodb.TestDynamoDBBackend.GetConfig().ResultsExpireIn = 2 * 3600 // results should expire after 2 hours
-	client := dynamodb.TestDynamoDBBackend.GetClient().(*dynamodb.TestDynamoDBClient)
+	backend.GetConfig().ResultsExpireIn = 2 * 3600 // results should expire after 2 hours
+	client := backend.GetClient().(*dynamodb.TestDynamoDBClient)
 	// Override DynamoDB UpdateItem() behavior
 	var isUpdateItemCalled bool
 	client.UpdateItemOverride = func(ctx context.Context, input *awsdynamodb.UpdateItemInput, ops ...func(*awsdynamodb.Options)) (*awsdynamodb.UpdateItemOutput, error) {
@@ -415,18 +464,20 @@ func TestSetStateFailure(t *testing.T) {
 		return &awsdynamodb.UpdateItemOutput{}, nil
 	}
 
-	err := dynamodb.TestDynamoDBBackend.SetStateFailure(signature, "Some error occurred")
+	err := backend.SetStateFailure(signature, "Some error occurred")
 	assert.Nil(t, err)
 	assert.True(t, isUpdateItemCalled)
-	client.ResetOverrides()
 }
 
 func TestSetStateReceived(t *testing.T) {
+	t.Parallel()
+
+	backend := dynamodb.NewTestBackend()
 	signature := &tasks.Signature{UUID: "testTaskUUID"}
 
 	// assert correct task ID, state and *no* TTL value is set in SetStateReceived()
-	dynamodb.TestDynamoDBBackend.GetConfig().ResultsExpireIn = 2 * 3600 // results should expire after 2 hours (ignored for this state)
-	client := dynamodb.TestDynamoDBBackend.GetClient().(*dynamodb.TestDynamoDBClient)
+	backend.GetConfig().ResultsExpireIn = 2 * 3600 // results should expire after 2 hours (ignored for this state)
+	client := backend.GetClient().(*dynamodb.TestDynamoDBClient)
 	var isUpdateItemCalled bool
 	client.UpdateItemOverride = func(ctx context.Context, input *awsdynamodb.UpdateItemInput, ops ...func(*awsdynamodb.Options)) (*awsdynamodb.UpdateItemOutput, error) {
 		isUpdateItemCalled = true
@@ -434,18 +485,20 @@ func TestSetStateReceived(t *testing.T) {
 		return &awsdynamodb.UpdateItemOutput{}, nil
 	}
 
-	err := dynamodb.TestDynamoDBBackend.SetStateReceived(signature)
+	err := backend.SetStateReceived(signature)
 	assert.Nil(t, err)
 	assert.True(t, isUpdateItemCalled)
-	client.ResetOverrides()
 }
 
 func TestSetStateStarted(t *testing.T) {
+	t.Parallel()
+
+	backend := dynamodb.NewTestBackend()
 	signature := &tasks.Signature{UUID: "testTaskUUID"}
 
 	// assert correct task ID, state and *no* TTL value is set in SetStateStarted()
-	dynamodb.TestDynamoDBBackend.GetConfig().ResultsExpireIn = 2 * 3600 // results should expire after 2 hours (ignored for this state)
-	client := dynamodb.TestDynamoDBBackend.GetClient().(*dynamodb.TestDynamoDBClient)
+	backend.GetConfig().ResultsExpireIn = 2 * 3600 // results should expire after 2 hours (ignored for this state)
+	client := backend.GetClient().(*dynamodb.TestDynamoDBClient)
 	var isUpdateItemCalled bool
 	client.UpdateItemOverride = func(ctx context.Context, input *awsdynamodb.UpdateItemInput, ops ...func(*awsdynamodb.Options)) (*awsdynamodb.UpdateItemOutput, error) {
 		isUpdateItemCalled = true
@@ -453,18 +506,20 @@ func TestSetStateStarted(t *testing.T) {
 		return &awsdynamodb.UpdateItemOutput{}, nil
 	}
 
-	err := dynamodb.TestDynamoDBBackend.SetStateStarted(signature)
+	err := backend.SetStateStarted(signature)
 	assert.Nil(t, err)
 	assert.True(t, isUpdateItemCalled)
-	client.ResetOverrides()
 }
 
 func TestSetStateRetry(t *testing.T) {
+	t.Parallel()
+
+	backend := dynamodb.NewTestBackend()
 	signature := &tasks.Signature{UUID: "testTaskUUID"}
 
 	// assert correct task ID, state and *no* TTL value is set in SetStateStarted()
-	dynamodb.TestDynamoDBBackend.GetConfig().ResultsExpireIn = 2 * 3600 // results should expire after 2 hours (ignored for this state)
-	client := dynamodb.TestDynamoDBBackend.GetClient().(*dynamodb.TestDynamoDBClient)
+	backend.GetConfig().ResultsExpireIn = 2 * 3600 // results should expire after 2 hours (ignored for this state)
+	client := backend.GetClient().(*dynamodb.TestDynamoDBClient)
 	var isUpdateItemCalled bool
 	client.UpdateItemOverride = func(ctx context.Context, input *awsdynamodb.UpdateItemInput, ops ...func(options *awsdynamodb.Options)) (*awsdynamodb.UpdateItemOutput, error) {
 		isUpdateItemCalled = true
@@ -472,13 +527,15 @@ func TestSetStateRetry(t *testing.T) {
 		return &awsdynamodb.UpdateItemOutput{}, nil
 	}
 
-	err := dynamodb.TestDynamoDBBackend.SetStateRetry(signature)
+	err := backend.SetStateRetry(signature)
 	assert.Nil(t, err)
 	assert.True(t, isUpdateItemCalled)
-	client.ResetOverrides()
 }
 
 func TestGroupTaskStates(t *testing.T) {
+	t.Parallel()
+
+	backend := dynamodb.NewTestBackend()
 	expectedStates := map[string]*tasks.TaskState{
 		"testTaskUUID1": {
 			TaskUUID: "testTaskUUID1",
@@ -499,8 +556,8 @@ func TestGroupTaskStates(t *testing.T) {
 			Error:    "",
 		},
 	}
-	client := dynamodb.TestDynamoDBBackend.GetClient().(*dynamodb.TestDynamoDBClient)
-	tableName := dynamodb.TestDynamoDBBackend.GetConfig().DynamoDB.TaskStatesTable
+	client := backend.GetClient().(*dynamodb.TestDynamoDBClient)
+	tableName := backend.GetConfig().DynamoDB.TaskStatesTable
 	client.BatchGetItemOverride = func(ctx context.Context, input *awsdynamodb.BatchGetItemInput, ops ...func(options *awsdynamodb.Options)) (*awsdynamodb.BatchGetItemOutput, error) {
 		assert.Nil(t, validateBatchGetItemInput(input))
 
@@ -529,9 +586,8 @@ func TestGroupTaskStates(t *testing.T) {
 			},
 		}, nil
 	}
-	defer client.ResetOverrides()
 
-	states, err := dynamodb.TestDynamoDBBackend.GroupTaskStates("testGroupUUID", 3)
+	states, err := backend.GroupTaskStates("testGroupUUID", 3)
 	assert.Nil(t, err)
 	for _, s := range states {
 		assert.EqualValues(t, *s, *expectedStates[s.TaskUUID])
@@ -539,26 +595,32 @@ func TestGroupTaskStates(t *testing.T) {
 }
 
 func TestTriggerChord(t *testing.T) {
+	t.Parallel()
+
+	backend := dynamodb.NewTestBackend()
+	errBackend := dynamodb.NewTestErrBackend()
 	groupUUID := "testGroupUUID"
-	triggered, err := dynamodb.TestDynamoDBBackend.TriggerChord(groupUUID)
+	triggered, err := backend.TriggerChord(groupUUID)
 	assert.Nil(t, err)
 	assert.True(t, triggered)
 
-	client := dynamodb.TestDynamoDBBackend.GetClient().(*dynamodb.TestDynamoDBClient)
-	defer client.ResetOverrides()
+	client := backend.GetClient().(*dynamodb.TestDynamoDBClient)
 	client.UpdateItemOverride = func(context.Context, *awsdynamodb.UpdateItemInput, ...func(*awsdynamodb.Options)) (*awsdynamodb.UpdateItemOutput, error) {
 		return nil, &types.ConditionalCheckFailedException{}
 	}
-	triggered, err = dynamodb.TestDynamoDBBackend.TriggerChord(groupUUID)
+	triggered, err = backend.TriggerChord(groupUUID)
 	assert.NoError(t, err)
 	assert.False(t, triggered, "already triggered")
 
-	triggered, err = dynamodb.TestErrDynamoDBBackend.TriggerChord(groupUUID)
+	triggered, err = errBackend.TriggerChord(groupUUID)
 	assert.Error(t, err)
 	assert.False(t, triggered)
 }
 
 func TestGetState(t *testing.T) {
+	t.Parallel()
+
+	backend := dynamodb.NewTestBackend()
 	taskUUID := "testTaskUUID1"
 	expectedState := &tasks.TaskState{
 		TaskUUID: "testTaskUUID1",
@@ -566,7 +628,7 @@ func TestGetState(t *testing.T) {
 		State:    tasks.StatePending,
 		Error:    "",
 	}
-	client := dynamodb.TestDynamoDBBackend.GetClient().(*dynamodb.TestDynamoDBClient)
+	client := backend.GetClient().(*dynamodb.TestDynamoDBClient)
 	client.GetItemOverride = func(ctx context.Context, input *awsdynamodb.GetItemInput, ops ...func(*awsdynamodb.Options)) (*awsdynamodb.GetItemOutput, error) {
 		return &awsdynamodb.GetItemOutput{
 			Item: map[string]types.AttributeValue{
@@ -577,32 +639,42 @@ func TestGetState(t *testing.T) {
 			},
 		}, nil
 	}
-	defer client.ResetOverrides()
 
-	state, err := dynamodb.TestDynamoDBBackend.GetState(taskUUID)
+	state, err := backend.GetState(taskUUID)
 	assert.Nil(t, err)
 	assert.EqualValues(t, expectedState, state)
 }
 
 func TestPurgeState(t *testing.T) {
+	t.Parallel()
+
+	backend := dynamodb.NewTestBackend()
+	errBackend := dynamodb.NewTestErrBackend()
 	taskUUID := "testTaskUUID1"
-	err := dynamodb.TestDynamoDBBackend.PurgeState(taskUUID)
+	err := backend.PurgeState(taskUUID)
 	assert.Nil(t, err)
 
-	err = dynamodb.TestErrDynamoDBBackend.PurgeState(taskUUID)
+	err = errBackend.PurgeState(taskUUID)
 	assert.NotNil(t, err)
 }
 
 func TestPurgeGroupMeta(t *testing.T) {
+	t.Parallel()
+
+	backend := dynamodb.NewTestBackend()
+	errBackend := dynamodb.NewTestErrBackend()
 	groupUUID := "GroupUUID"
-	err := dynamodb.TestDynamoDBBackend.PurgeGroupMeta(groupUUID)
+	err := backend.PurgeGroupMeta(groupUUID)
 	assert.Nil(t, err)
 
-	err = dynamodb.TestErrDynamoDBBackend.PurgeGroupMeta(groupUUID)
+	err = errBackend.PurgeGroupMeta(groupUUID)
 	assert.NotNil(t, err)
 }
 
 func TestPrivateFuncUpdateToFailureStateWithError(t *testing.T) {
+	t.Parallel()
+
+	backend := dynamodb.NewTestBackend()
 	signature := &tasks.Signature{
 		Name: "Test",
 		Args: []tasks.Arg{
@@ -614,31 +686,38 @@ func TestPrivateFuncUpdateToFailureStateWithError(t *testing.T) {
 	}
 
 	state := tasks.NewFailureTaskState(signature, "This is an error")
-	err := dynamodb.TestDynamoDBBackend.UpdateToFailureStateWithErrorForTest(state)
+	err := backend.UpdateToFailureStateWithErrorForTest(state)
 	assert.Nil(t, err)
 }
 
 func TestPrivateFuncTableExistsForTest(t *testing.T) {
+	t.Parallel()
+
+	backend := dynamodb.NewTestBackend()
 	tables := []string{"foo"}
-	assert.False(t, dynamodb.TestDynamoDBBackend.TableExistsForTest("bar", tables))
-	assert.True(t, dynamodb.TestDynamoDBBackend.TableExistsForTest("foo", tables))
+	assert.False(t, backend.TableExistsForTest("bar", tables))
+	assert.True(t, backend.TableExistsForTest("foo", tables))
 }
 
 func TestPrivateFuncCheckRequiredTablesIfExistForTest(t *testing.T) {
-	err := dynamodb.TestDynamoDBBackend.CheckRequiredTablesIfExistForTest()
+	t.Parallel()
+
+	backend := dynamodb.NewTestBackend()
+	errBackend := dynamodb.NewTestErrBackend()
+	err := backend.CheckRequiredTablesIfExistForTest()
 	assert.Nil(t, err)
-	taskTable := dynamodb.TestDynamoDBBackend.GetConfig().DynamoDB.TaskStatesTable
-	groupTable := dynamodb.TestDynamoDBBackend.GetConfig().DynamoDB.GroupMetasTable
-	err = dynamodb.TestErrDynamoDBBackend.CheckRequiredTablesIfExistForTest()
+	taskTable := backend.GetConfig().DynamoDB.TaskStatesTable
+	groupTable := backend.GetConfig().DynamoDB.GroupMetasTable
+	err = errBackend.CheckRequiredTablesIfExistForTest()
 	assert.NotNil(t, err)
-	dynamodb.TestDynamoDBBackend.GetConfig().DynamoDB.TaskStatesTable = "foo"
-	err = dynamodb.TestDynamoDBBackend.CheckRequiredTablesIfExistForTest()
+	backend.GetConfig().DynamoDB.TaskStatesTable = "foo"
+	err = backend.CheckRequiredTablesIfExistForTest()
 	assert.NotNil(t, err)
-	dynamodb.TestDynamoDBBackend.GetConfig().DynamoDB.TaskStatesTable = taskTable
-	dynamodb.TestDynamoDBBackend.GetConfig().DynamoDB.GroupMetasTable = "foo"
-	err = dynamodb.TestDynamoDBBackend.CheckRequiredTablesIfExistForTest()
+	backend.GetConfig().DynamoDB.TaskStatesTable = taskTable
+	backend.GetConfig().DynamoDB.GroupMetasTable = "foo"
+	err = backend.CheckRequiredTablesIfExistForTest()
 	assert.NotNil(t, err)
-	dynamodb.TestDynamoDBBackend.GetConfig().DynamoDB.GroupMetasTable = groupTable
+	backend.GetConfig().DynamoDB.GroupMetasTable = groupTable
 }
 
 func validateBatchGetItemInput(input *awsdynamodb.BatchGetItemInput) error {

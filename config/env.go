@@ -19,8 +19,7 @@ func NewFromEnvironment() (*Config, error) {
 }
 
 func fromEnvironment() (*Config, error) {
-	loadedCnf, cnf := new(Config), new(Config)
-	*cnf = *defaultCnf
+	loadedCnf, cnf := new(Config), newDefaultConfig()
 
 	if err := envconfig.Process("", cnf); err != nil {
 		return nil, err

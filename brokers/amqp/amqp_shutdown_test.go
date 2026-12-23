@@ -42,6 +42,8 @@ func requireReturns(t *testing.T, what string, f func()) {
 }
 
 func TestStopConsumingAfterSimultaneousErrors(t *testing.T) {
+	t.Parallel()
+
 	const count = 10
 
 	for _, concurrency := range []int{0, count} {
@@ -63,6 +65,8 @@ func TestStopConsumingAfterSimultaneousErrors(t *testing.T) {
 }
 
 func TestConsumeManyErrors(t *testing.T) {
+	t.Parallel()
+
 	// Repeated because the order in which errors and deliveries are handled is random
 	for i := 0; i < 50; i++ {
 		for _, concurrency := range []int{0, 1, 2, 4} {
@@ -81,6 +85,8 @@ func TestConsumeManyErrors(t *testing.T) {
 }
 
 func TestConsumeConnectionLost(t *testing.T) {
+	t.Parallel()
+
 	broker := New(&config.Config{}).(*Broker)
 	deliveries := make(chan amqp.Delivery)
 	close(deliveries)

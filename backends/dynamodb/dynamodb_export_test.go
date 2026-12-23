@@ -3,7 +3,6 @@ package dynamodb
 import (
 	"context"
 	"errors"
-	"os"
 
 	dynamodbiface "github.com/RichardKnop/machinery/v2/backends/iface/dynamodb"
 	"github.com/RichardKnop/machinery/v2/config"
@@ -12,30 +11,12 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 )
 
-var (
-	TestDynamoDBBackend    *Backend
-	TestErrDynamoDBBackend *Backend
-	TestCnf                *config.Config
-	TestDBClient           dynamodbiface.API
-	TestErrDBClient        dynamodbiface.API
-	TestGroupMeta          *tasks.GroupMeta
-	TestTask1              map[string]types.AttributeValue
-	TestTask2              map[string]types.AttributeValue
-	TestTask3              map[string]types.AttributeValue
-)
-
 type TestDynamoDBClient struct {
 	dynamodbiface.API
 	PutItemOverride      func(context.Context, *dynamodb.PutItemInput, ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error)
 	UpdateItemOverride   func(context.Context, *dynamodb.UpdateItemInput, ...func(*dynamodb.Options)) (*dynamodb.UpdateItemOutput, error)
 	GetItemOverride      func(ctx context.Context, input *dynamodb.GetItemInput, ops ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error)
 	BatchGetItemOverride func(context.Context, *dynamodb.BatchGetItemInput, ...func(*dynamodb.Options)) (*dynamodb.BatchGetItemOutput, error)
-}
-
-func (t *TestDynamoDBClient) ResetOverrides() {
-	t.PutItemOverride = nil
-	t.UpdateItemOverride = nil
-	t.BatchGetItemOverride = nil
 }
 
 func (t *TestDynamoDBClient) PutItem(ctx context.Context, input *dynamodb.PutItemInput, ops ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error) {
@@ -103,21 +84,8 @@ func (t *TestDynamoDBClient) GetItem(ctx context.Context, input *dynamodb.GetIte
 				},
 			}
 		} else {
-			switch input.Key["TaskUUID"].(*types.AttributeValueMemberS).Value {
-			case "testTaskUUID1":
-				output = &dynamodb.GetItemOutput{
-					Item: TestTask1,
-				}
-			case "testTaskUUID2":
-				output = &dynamodb.GetItemOutput{
-					Item: TestTask2,
-				}
+			output = &dynamodb.GetItemOutput{}
 
-			case "testTaskUUID3":
-				output = &dynamodb.GetItemOutput{
-					Item: TestTask3,
-				}
-			}
 		}
 
 	}
@@ -173,25 +141,24 @@ func (t *TestErrDynamoDBClient) ListTables(context.Context, *dynamodb.ListTables
 	return nil, errors.New("error when listing tables")
 }
 
-func init() {
-	TestCnf = &config.Config{
-		ResultBackend:   os.Getenv("DYNAMODB_URL"),
+func NewTestConfig() *config.Config {
+	return &config.Config{
 		ResultsExpireIn: 30,
 		DynamoDB: &config.DynamoDBConfig{
 			TaskStatesTable: "task_states",
 			GroupMetasTable: "group_metas",
 		},
 	}
-	TestDBClient = new(TestDynamoDBClient)
-	TestDynamoDBBackend = &Backend{cnf: TestCnf, client: TestDBClient}
+}
 
-	TestErrDBClient = new(TestErrDynamoDBClient)
-	TestErrDynamoDBBackend = &Backend{cnf: TestCnf, client: TestErrDBClient}
+// NewTestBackend returns a backend whose client can be changed by the test
+func NewTestBackend() *Backend {
+	return &Backend{cnf: NewTestConfig(), client: new(TestDynamoDBClient)}
+}
 
-	TestGroupMeta = &tasks.GroupMeta{
-		GroupUUID: "testGroupUUID",
-		TaskUUIDs: []string{"testTaskUUID1", "testTaskUUID2", "testTaskUUID3"},
-	}
+// NewTestErrBackend returns a backend whose client always returns errors
+func NewTestErrBackend() *Backend {
+	return &Backend{cnf: NewTestConfig(), client: new(TestErrDynamoDBClient)}
 }
 
 func (b *Backend) GetConfig() *config.Config {

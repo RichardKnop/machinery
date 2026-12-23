@@ -19,7 +19,13 @@ const (
 
 var (
 	// Start with sensible default values
-	defaultCnf = &Config{
+	reloadDelay = time.Second * 10
+)
+
+// newDefaultConfig returns a new config each time, as it contains pointers and is changed
+// when loading values into it
+func newDefaultConfig() *Config {
+	return &Config{
 		Broker:          "amqp://guest:guest@localhost:5672/",
 		DefaultQueue:    "machinery_tasks",
 		ResultBackend:   "amqp://guest:guest@localhost:5672/",
@@ -47,9 +53,7 @@ var (
 			Client: nil,
 		},
 	}
-
-	reloadDelay = time.Second * 10
-)
+}
 
 // Config holds all configuration for our program
 type Config struct {

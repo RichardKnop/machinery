@@ -45,7 +45,7 @@ jobs:
         with:
           go-version: stable
           cache-dependency-path: go.sum
-      - run: go test ./...
+      - run: go test -race ./...
 
   integration:
     name: Integration tests
@@ -63,4 +63,4 @@ jobs:
           go-version: stable
           cache-dependency-path: integration-tests/go.sum
       # Services are started in containers by the tests
-      - run: go test -count=1 -timeout 10m ./...
+      - run: go test -race -count=1 -timeout 10m ./...
