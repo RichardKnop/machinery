@@ -323,6 +323,11 @@ RabbitMQ related configuration. Not necessary if you are using other broker/back
 * `PrefetchCount`: How many tasks to prefetch (set to `1` if you have long running tasks)
 * `DelayedQueue`: delayed queue name to be used for task retry or delayed task (if empty it will follow auto create and delate delayed queues)
 
+##### Upgrading from v2.0.16 or older
+
+* The AMQP result backend now uses durable queues, as recent versions of RabbitMQ reject transient ones by default. RabbitMQ does not allow the same queue to be declared both ways, so applications sharing results have to be upgraded together, ideally once all pending tasks have finished. This includes applications still using v1.
+* With a `direct` exchange and a `BindingKey` different from `DefaultQueue`, older versions also copied each task to a queue named after the `BindingKey`. It is no longer used. If you do not consume it yourself, delete it after upgrading all publishers.
+
 #### DynamoDB
 
 DynamoDB related configuration. Not necessary if you are using other backend.

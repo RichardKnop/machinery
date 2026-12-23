@@ -34,8 +34,6 @@ func TestAmqpMemcache(t *testing.T) {
 	backend := memcachebackend.New(cnf, []string{memcacheURL})
 	lock := redislock.New(cnf, []string{redisURL}, 0, 3)
 	server := testSetup(cnf, broker, backend, lock)
-	declareAMQPQueue(server, t)
-
 	worker := server.NewWorker("test_worker", 0)
 	defer worker.Quit()
 	go worker.Launch()

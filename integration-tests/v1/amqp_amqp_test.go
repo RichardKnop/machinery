@@ -9,11 +9,11 @@ import (
 )
 
 func TestAmqpAmqp(t *testing.T) {
-	amqpURL := testenv.RabbitMQ(t)
+	amqpURL := testenv.LegacyRabbitMQ(t)
 
 	// AMQP broker, AMQP result backend
 	server := testSetup(&config.Config{
-		Broker:                  testenv.RabbitMQWithFailover(t),
+		Broker:                  testenv.LegacyRabbitMQWithFailover(t),
 		MultipleBrokerSeparator: testenv.AMQPURLSeparator,
 		DefaultQueue:            "test_queue",
 		ResultBackend:           amqpURL,

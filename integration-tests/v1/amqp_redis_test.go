@@ -10,7 +10,7 @@ import (
 )
 
 func TestAmqpRedis(t *testing.T) {
-	amqpURL := testenv.RabbitMQ(t)
+	amqpURL := testenv.LegacyRabbitMQ(t)
 	redisURL := testenv.Redis(t)
 
 	// AMQP broker, Redis result backend

@@ -36,8 +36,6 @@ func TestAmqpGetPendingTasks(t *testing.T) {
 	backend := amqpbackend.New(cnf)
 	lock := redislock.New(cnf, []string{redisURL}, 0, 3)
 	server := testSetup(cnf, broker, backend, lock)
-	declareAMQPQueue(server, t)
-
 	var results []*result.AsyncResult
 	signatures := []*tasks.Signature{newAddTask(1, 2), newAddTask(3, 5), newAddTask(6, 7)}
 	for _, s := range signatures {

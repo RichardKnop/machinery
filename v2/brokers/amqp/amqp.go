@@ -34,13 +34,20 @@ type Broker struct {
 	common.AMQPConnector
 	processingWG sync.WaitGroup // use wait group to make sure task processing completes on interrupt signal
 
-	connections      map[string]*AMQPConnection
+	connections      map[connectionKey]*AMQPConnection
 	connectionsMutex sync.RWMutex
+}
+
+// connectionKey identifies an open connection. A queue can be bound using several binding
+// keys, each of them has to be declared.
+type connectionKey struct {
+	queueName  string
+	bindingKey string
 }
 
 // New creates new Broker instance
 func New(cnf *config.Config) iface.Broker {
-	return &Broker{Broker: common.NewBroker(cnf), AMQPConnector: common.AMQPConnector{}, connections: make(map[string]*AMQPConnection)}
+	return &Broker{Broker: common.NewBroker(cnf), AMQPConnector: common.AMQPConnector{}, connections: make(map[connectionKey]*AMQPConnection)}
 }
 
 // StartConsuming enters a loop and waits for incoming messages
@@ -121,7 +128,8 @@ func (b *Broker) GetOrOpenConnection(queueName string, queueBindingKey string, e
 	b.connectionsMutex.Lock()
 	defer b.connectionsMutex.Unlock()
 
-	conn, ok := b.connections[queueName]
+	key := connectionKey{queueName: queueName, bindingKey: queueBindingKey}
+	conn, ok := b.connections[key]
 	if !ok {
 		conn = &AMQPConnection{
 			queueName: queueName,
@@ -151,7 +159,7 @@ func (b *Broker) GetOrOpenConnection(queueName string, queueBindingKey string, e
 			case err = <-conn.errorchan:
 				log.INFO.Printf("Error occurred on queue: %s. Reconnecting", queueName)
 				b.connectionsMutex.Lock()
-				delete(b.connections, queueName)
+				delete(b.connections, key)
 				b.connectionsMutex.Unlock()
 				_, err := b.GetOrOpenConnection(queueName, queueBindingKey, exchangeDeclareArgs, queueDeclareArgs, queueBindingArgs)
 				if err != nil {
@@ -161,7 +169,7 @@ func (b *Broker) GetOrOpenConnection(queueName string, queueBindingKey string, e
 				return
 			}
 		}()
-		b.connections[queueName] = conn
+		b.connections[key] = conn
 	}
 	return conn, nil
 }
@@ -191,6 +199,8 @@ func (b *Broker) Publish(ctx context.Context, signature *tasks.Signature) error 
 		return fmt.Errorf("JSON marshal error: %s", err)
 	}
 
+	queue, bindingKey := b.destinationQueue(signature)
+
 	// Check the ETA signature field, if it is set and it is in the future,
 	// delay the task
 	if signature.ETA != nil {
@@ -199,26 +209,21 @@ func (b *Broker) Publish(ctx context.Context, signature *tasks.Signature) error 
 		if signature.ETA.After(now) {
 			delayMs := int64(signature.ETA.Sub(now) / time.Millisecond)
 
+			// Make sure the default queue exists once the delay expires, even if no worker
+			// has been started by then. Otherwise the task would be dropped.
+			if queue == b.GetConfig().DefaultQueue {
+				if _, err := b.openQueue(queue, bindingKey); err != nil {
+					return err
+				}
+			}
+
 			return b.delay(signature, delayMs)
 		}
 	}
 
-	queue := b.GetConfig().DefaultQueue
-	bindingKey := b.GetConfig().AMQP.BindingKey // queue binding key
-	if b.isDirectExchange() {
-		queue = signature.RoutingKey
-		bindingKey = signature.RoutingKey
-	}
-
-	connection, err := b.GetOrOpenConnection(
-		queue,
-		bindingKey, // queue binding key
-		nil,        // exchange declare args
-		amqp.Table(b.GetConfig().AMQP.QueueDeclareArgs), // queue declare args
-		amqp.Table(b.GetConfig().AMQP.QueueBindingArgs), // queue binding args
-	)
+	connection, err := b.openQueue(queue, bindingKey)
 	if err != nil {
-		return fmt.Errorf("Failed to get a connection for queue %s: %w", queue, err)
+		return err
 	}
 
 	channel := connection.channel
@@ -247,6 +252,32 @@ func (b *Broker) Publish(ctx context.Context, signature *tasks.Signature) error 
 	}
 
 	return fmt.Errorf("Failed delivery of delivery tag: %v", confirmed.DeliveryTag)
+}
+
+// destinationQueue returns the queue a task will be routed to, and its binding key
+func (b *Broker) destinationQueue(signature *tasks.Signature) (queue, bindingKey string) {
+	// With a direct exchange, tasks using a custom routing key are sent to a queue of the same name
+	if b.isDirectExchange() && signature.RoutingKey != b.GetConfig().AMQP.BindingKey {
+		return signature.RoutingKey, signature.RoutingKey
+	}
+
+	return b.GetConfig().DefaultQueue, b.GetConfig().AMQP.BindingKey
+}
+
+// openQueue declares and binds a queue, unless it has already been done
+func (b *Broker) openQueue(queue, bindingKey string) (*AMQPConnection, error) {
+	connection, err := b.GetOrOpenConnection(
+		queue,
+		bindingKey, // queue binding key
+		nil,        // exchange declare args
+		amqp.Table(b.GetConfig().AMQP.QueueDeclareArgs), // queue declare args
+		amqp.Table(b.GetConfig().AMQP.QueueBindingArgs), // queue binding args
+	)
+	if err != nil {
+		return nil, fmt.Errorf("Failed to get a connection for queue %s: %w", queue, err)
+	}
+
+	return connection, nil
 }
 
 // consume takes delivered messages from the channel and manages a worker pool

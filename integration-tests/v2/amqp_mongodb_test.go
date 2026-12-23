@@ -36,8 +36,6 @@ func TestAmqpMongodb(t *testing.T) {
 	}
 	lock := eagerlock.New()
 	server := testSetup(cnf, broker, backend, lock)
-	declareAMQPQueue(server, t)
-
 	worker := server.NewWorker("test_worker", 0)
 	defer worker.Quit()
 	go worker.Launch()

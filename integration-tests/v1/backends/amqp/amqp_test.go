@@ -14,10 +14,10 @@ import (
 
 func newConfig(t *testing.T) *config.Config {
 	return &config.Config{
-		Broker:                  testenv.RabbitMQWithFailover(t),
+		Broker:                  testenv.LegacyRabbitMQWithFailover(t),
 		MultipleBrokerSeparator: testenv.AMQPURLSeparator,
 		DefaultQueue:            "test_queue",
-		ResultBackend:           testenv.RabbitMQ(t),
+		ResultBackend:           testenv.LegacyRabbitMQ(t),
 		AMQP: &config.AMQPConfig{
 			Exchange:      "test_exchange",
 			ExchangeType:  "direct",

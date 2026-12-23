@@ -33,8 +33,6 @@ func TestAmqpRedis(t *testing.T) {
 	backend := redisbackend.New(cnf, redisURL, "", "", "", 0)
 	lock := eagerlock.New()
 	server := testSetup(cnf, broker, backend, lock)
-	declareAMQPQueue(server, t)
-
 	worker := server.NewWorker("test_worker", 0)
 	defer worker.Quit()
 	go worker.Launch()

@@ -86,8 +86,6 @@ func TestWorkerOnlyConsumesRegisteredTaskAMQP(t *testing.T) {
 		},
 	}
 
-	declareAMQPQueue(server1, t)
-
 	worker1 := server1.NewWorker("test_worker", 0)
 	worker2 := server2.NewWorker("test_worker2", 0)
 	go worker1.Launch()

@@ -9,7 +9,7 @@ import (
 )
 
 func TestAmqpMongodb(t *testing.T) {
-	amqpURL := testenv.RabbitMQ(t)
+	amqpURL := testenv.LegacyRabbitMQ(t)
 	mongodbURL := testenv.MongoDB(t)
 
 	// AMQP broker, MongoDB result backend
