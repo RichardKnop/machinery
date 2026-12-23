@@ -110,6 +110,7 @@ func (b *BrokerGR) StartConsuming(consumerTag string, concurrency int, taskProce
 	// Channel to which we will push tasks ready for processing by worker
 	deliveries := make(chan []byte, concurrency)
 	pool := make(chan struct{}, concurrency)
+	stopConsumer := make(chan struct{})
 
 	// initialize worker pool with maxWorkers workers
 	for i := 0; i < concurrency; i++ {
@@ -129,7 +130,20 @@ func (b *BrokerGR) StartConsuming(consumerTag string, concurrency int, taskProce
 			case <-b.GetStopChan():
 				close(deliveries)
 				return
+			case <-stopConsumer:
+				close(deliveries)
+				return
 			case <-pool:
+				select {
+				case <-b.GetStopChan():
+					close(deliveries)
+					return
+				case <-stopConsumer:
+					close(deliveries)
+					return
+				default:
+				}
+
 				task, _ := b.nextTask(getQueueGR(b.GetConfig(), taskProcessor))
 				//TODO: should this error be ignored?
 				if len(task) > 0 {
@@ -152,6 +166,8 @@ func (b *BrokerGR) StartConsuming(consumerTag string, concurrency int, taskProce
 			// A way to stop this goroutine from b.StopConsuming
 			case <-b.GetStopChan():
 				return
+			case <-stopConsumer:
+				return
 			default:
 				task, err := b.nextDelayedTask(b.redisDelayedTasksKey)
 				if err != nil {
@@ -163,6 +179,7 @@ func (b *BrokerGR) StartConsuming(consumerTag string, concurrency int, taskProce
 				decoder.UseNumber()
 				if err := decoder.Decode(signature); err != nil {
 					log.ERROR.Print(errs.NewErrCouldNotUnmarshalTaskSignature(task, err))
+					continue
 				}
 
 				if err := b.Publish(context.Background(), signature); err != nil {
@@ -172,7 +189,10 @@ func (b *BrokerGR) StartConsuming(consumerTag string, concurrency int, taskProce
 		}
 	}()
 
-	if err := b.consume(deliveries, concurrency, taskProcessor); err != nil {
+	err = b.consume(deliveries, concurrency, taskProcessor, stopConsumer)
+	// Waiting for the delayed tasks goroutine, so it does not keep running after a restart
+	b.delayedWG.Wait()
+	if err != nil {
 		return b.GetRetry(), err
 	}
 
@@ -189,6 +209,8 @@ func (b *BrokerGR) StopConsuming() {
 	b.delayedWG.Wait()
 	// Waiting for consumption to finish
 	b.consumingWG.Wait()
+	// Wait for currently processing tasks to finish as well.
+	b.processingWG.Wait()
 
 	if err := b.rclient.Close(); err != nil {
 		log.WARNING.Printf("Failed to close the Redis client: %s", err)
@@ -267,8 +289,10 @@ func (b *BrokerGR) GetDelayedTasks() ([]*tasks.Signature, error) {
 
 // consume takes delivered messages from the channel and manages a worker pool
 // to process tasks concurrently
-func (b *BrokerGR) consume(deliveries <-chan []byte, concurrency int, taskProcessor iface.TaskProcessor) error {
-	errorsChan := make(chan error, concurrency*2)
+func (b *BrokerGR) consume(deliveries <-chan []byte, concurrency int, taskProcessor iface.TaskProcessor, stopConsumer chan struct{}) error {
+	// Only the first error is returned. It stays in the channel until it is read, so tasks
+	// failing after that never have to wait
+	errorsChan := make(chan error, 1)
 	pool := make(chan struct{}, concurrency)
 
 	// init pool for Worker tasks execution, as many slots as Worker concurrency param
@@ -281,6 +305,11 @@ func (b *BrokerGR) consume(deliveries <-chan []byte, concurrency int, taskProces
 	for {
 		select {
 		case err := <-errorsChan:
+			// Stop receiving messages, and return those already received to the queue
+			close(stopConsumer)
+			for d := range deliveries {
+				b.requeueMessage(d, taskProcessor)
+			}
 			return err
 		case d, open := <-deliveries:
 			if !open {
@@ -297,7 +326,11 @@ func (b *BrokerGR) consume(deliveries <-chan []byte, concurrency int, taskProces
 			// can be processed concurrently
 			go func() {
 				if err := b.consumeOne(d, taskProcessor); err != nil {
-					errorsChan <- err
+					select {
+					case errorsChan <- err:
+					default:
+						log.ERROR.Printf("Error when consuming a task: %s", err)
+					}
 				}
 
 				b.processingWG.Done()
@@ -328,9 +361,7 @@ func (b *BrokerGR) consumeOne(delivery []byte, taskProcessor iface.TaskProcessor
 		}
 		log.INFO.Printf("Task not registered with this worker. Requeuing message: %s", delivery)
 
-		if err := b.rclient.RPush(context.Background(), getQueueGR(b.GetConfig(), taskProcessor), delivery).Err(); err != nil {
-			log.ERROR.Printf("Failed to requeue a message, it is lost: %s. Error: %s", delivery, err)
-		}
+		b.requeueMessage(delivery, taskProcessor)
 		return nil
 	}
 
@@ -433,6 +464,12 @@ func (b *BrokerGR) nextDelayedTask(key string) (result []byte, err error) {
 	}
 
 	return
+}
+
+func (b *BrokerGR) requeueMessage(delivery []byte, taskProcessor iface.TaskProcessor) {
+	if err := b.rclient.RPush(context.Background(), getQueueGR(b.GetConfig(), taskProcessor), delivery).Err(); err != nil {
+		log.ERROR.Printf("Failed to requeue a message, it is lost: %s. Error: %s", delivery, err)
+	}
 }
 
 func getQueueGR(config *config.Config, taskProcessor iface.TaskProcessor) string {

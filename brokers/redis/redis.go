@@ -121,6 +121,9 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 				case <-b.GetStopChan():
 					close(deliveries)
 					return
+				case <-stopConsumer:
+					close(deliveries)
+					return
 				default:
 				}
 
@@ -149,7 +152,6 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 			case <-b.GetStopChan():
 				return
 			case <-stopConsumer:
-				close(deliveries)
 				return
 			default:
 				task, err := b.nextDelayedTask(b.redisDelayedTasksKey)
@@ -162,6 +164,7 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 				decoder.UseNumber()
 				if err := decoder.Decode(signature); err != nil {
 					log.ERROR.Print(errs.NewErrCouldNotUnmarshalTaskSignature(task, err))
+					continue
 				}
 
 				if err := b.Publish(context.Background(), signature); err != nil {
@@ -171,7 +174,10 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 		}
 	}()
 
-	if err := b.consume(deliveries, concurrency, taskProcessor, stopConsumer); err != nil {
+	err = b.consume(deliveries, concurrency, taskProcessor, stopConsumer)
+	// Waiting for the delayed tasks goroutine, so it does not keep running after a restart
+	b.delayedWG.Wait()
+	if err != nil {
 		return b.GetRetry(), err
 	}
 
@@ -287,7 +293,9 @@ func (b *Broker) GetDelayedTasks() ([]*tasks.Signature, error) {
 // consume takes delivered messages from the channel and manages a worker pool
 // to process tasks concurrently
 func (b *Broker) consume(deliveries <-chan []byte, concurrency int, taskProcessor iface.TaskProcessor, stopConsumer chan struct{}) error {
-	errorsChan := make(chan error, concurrency*2)
+	// Only the first error is returned. It stays in the channel until it is read, so tasks
+	// failing after that never have to wait
+	errorsChan := make(chan error, 1)
 	pool := make(chan struct{}, concurrency)
 
 	// init pool for Worker tasks execution, as many slots as Worker concurrency param
@@ -300,8 +308,10 @@ func (b *Broker) consume(deliveries <-chan []byte, concurrency int, taskProcesso
 	for {
 		select {
 		case err := <-errorsChan:
-			for v := range deliveries {
-				b.requeueMessage(v, taskProcessor)
+			// Stop receiving messages, and return those already received to the queue
+			close(stopConsumer)
+			for d := range deliveries {
+				b.requeueMessage(d, taskProcessor)
 			}
 			return err
 		case d, open := <-deliveries:
@@ -324,7 +334,11 @@ func (b *Broker) consume(deliveries <-chan []byte, concurrency int, taskProcesso
 			// can be processed concurrently
 			go func() {
 				if err := b.consumeOne(d, taskProcessor); err != nil {
-					errorsChan <- err
+					select {
+					case errorsChan <- err:
+					default:
+						log.ERROR.Printf("Error when consuming a task: %s", err)
+					}
 				}
 
 				b.processingWG.Done()
