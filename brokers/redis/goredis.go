@@ -17,6 +17,7 @@ import (
 	"github.com/RichardKnop/machinery/v2/brokers/iface"
 	"github.com/RichardKnop/machinery/v2/common"
 	"github.com/RichardKnop/machinery/v2/config"
+	"github.com/RichardKnop/machinery/v2/internal/utils"
 	"github.com/RichardKnop/machinery/v2/log"
 	"github.com/RichardKnop/machinery/v2/tasks"
 )
@@ -36,24 +37,9 @@ type BrokerGR struct {
 func NewGR(cnf *config.Config, addrs []string, db int) iface.Broker {
 	b := &BrokerGR{Broker: common.NewBroker(cnf)}
 
-	var password string
-	var username string
-	parts := strings.Split(addrs[0], "@")
-	if len(parts) >= 2 {
-		// with password
-		options := strings.SplitN(strings.Join(parts[:len(parts)-1], "@"), ":", 2)
-		if len(options) >= 2 {
-			username = options[0]
-			password = options[1]
-		} else {
-			password = options[0]
-		}
-
-		addrs[0] = parts[len(parts)-1] // addr is the last one without @
-	}
-
+	hosts, username, password := utils.SplitRedisAddrs(addrs)
 	ropt := &redis.UniversalOptions{
-		Addrs:    addrs,
+		Addrs:    hosts,
 		DB:       db,
 		Password: password,
 		Username: username,
