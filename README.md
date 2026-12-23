@@ -6,7 +6,7 @@
 Machinery is an asynchronous task queue/job queue based on distributed message passing.
 
 [![CI](https://github.com/RichardKnop/machinery/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/RichardKnop/machinery/actions/workflows/ci.yml)
-[![Donate Bitcoin](https://img.shields.io/badge/donate-bitcoin-orange.svg)](https://richardknop.github.io/donate/)
+[![Donate Bitcoin](https://img.shields.io/badge/donate-bitcoin-orange.svg)](https://richardknop.com/#donate)
 
 ---
 
