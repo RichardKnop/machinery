@@ -3,12 +3,12 @@ package memcache
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/RichardKnop/machinery/v2/backends/iface"
 	"github.com/RichardKnop/machinery/v2/common"
 	"github.com/RichardKnop/machinery/v2/config"
-	"github.com/RichardKnop/machinery/v2/log"
 	"github.com/RichardKnop/machinery/v2/tasks"
 
 	gomemcache "github.com/bradfitz/gomemcache/memcache"
@@ -86,48 +86,37 @@ func (b *Backend) GroupTaskStates(groupUUID string, groupTaskCount int) ([]*task
 // whether the worker should trigger chord (true) or no if it has been triggered
 // already (false)
 func (b *Backend) TriggerChord(groupUUID string) (bool, error) {
-	groupMeta, err := b.getGroupMeta(groupUUID)
-	if err != nil {
-		return false, err
-	}
-
-	// Chord has already been triggered, return false (should not trigger again)
-	if groupMeta.ChordTriggered {
-		return false, nil
-	}
-
-	// If group meta is locked, wait until it's unlocked
-	for groupMeta.Lock {
-		groupMeta, _ = b.getGroupMeta(groupUUID)
-		log.WARNING.Print("Group meta locked, waiting")
-		time.Sleep(time.Millisecond * 5)
-	}
-
-	// Acquire lock
-	if err = b.lockGroupMeta(groupMeta); err != nil {
-		return false, err
-	}
-	defer func() {
-		if err := b.unlockGroupMeta(groupMeta); err != nil {
-			log.ERROR.Printf("Failed to unlock group %s: %s", groupUUID, err)
+	for {
+		item, err := b.getClient().Get(groupUUID)
+		if err != nil {
+			return false, err
 		}
-	}()
 
-	// Update the group meta data
-	groupMeta.ChordTriggered = true
-	encoded, err := json.Marshal(&groupMeta)
-	if err != nil {
-		return false, err
-	}
-	if err = b.getClient().Replace(&gomemcache.Item{
-		Key:        groupUUID,
-		Value:      encoded,
-		Expiration: b.getExpirationTimestamp(),
-	}); err != nil {
-		return false, err
-	}
+		groupMeta, err := decodeGroupMeta(item)
+		if err != nil {
+			return false, err
+		}
 
-	return true, nil
+		// Chord has already been triggered, return false (should not trigger again)
+		if groupMeta.ChordTriggered {
+			return false, nil
+		}
+
+		groupMeta.ChordTriggered = true
+		item.Value, err = json.Marshal(groupMeta)
+		if err != nil {
+			return false, err
+		}
+		item.Expiration = b.getExpirationTimestamp()
+
+		err = b.getClient().CompareAndSwap(item)
+		if errors.Is(err, gomemcache.ErrCASConflict) {
+			// Changed since it was read, most likely by another task triggering the chord
+			continue
+		}
+
+		return err == nil, err
+	}
 }
 
 // SetStatePending updates task state to PENDING
@@ -207,36 +196,6 @@ func (b *Backend) updateState(taskState *tasks.TaskState) error {
 	})
 }
 
-// lockGroupMeta acquires lock on group meta data
-func (b *Backend) lockGroupMeta(groupMeta *tasks.GroupMeta) error {
-	groupMeta.Lock = true
-	encoded, err := json.Marshal(groupMeta)
-	if err != nil {
-		return err
-	}
-
-	return b.getClient().Set(&gomemcache.Item{
-		Key:        groupMeta.GroupUUID,
-		Value:      encoded,
-		Expiration: b.getExpirationTimestamp(),
-	})
-}
-
-// unlockGroupMeta releases lock on group meta data
-func (b *Backend) unlockGroupMeta(groupMeta *tasks.GroupMeta) error {
-	groupMeta.Lock = false
-	encoded, err := json.Marshal(groupMeta)
-	if err != nil {
-		return err
-	}
-
-	return b.getClient().Set(&gomemcache.Item{
-		Key:        groupMeta.GroupUUID,
-		Value:      encoded,
-		Expiration: b.getExpirationTimestamp(),
-	})
-}
-
 // getGroupMeta retrieves group meta data, convenience function to avoid repetition
 func (b *Backend) getGroupMeta(groupUUID string) (*tasks.GroupMeta, error) {
 	item, err := b.getClient().Get(groupUUID)
@@ -244,6 +203,10 @@ func (b *Backend) getGroupMeta(groupUUID string) (*tasks.GroupMeta, error) {
 		return nil, err
 	}
 
+	return decodeGroupMeta(item)
+}
+
+func decodeGroupMeta(item *gomemcache.Item) (*tasks.GroupMeta, error) {
 	groupMeta := new(tasks.GroupMeta)
 	decoder := json.NewDecoder(bytes.NewReader(item.Value))
 	decoder.UseNumber()

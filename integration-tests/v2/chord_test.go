@@ -15,12 +15,48 @@ import (
 	"github.com/RichardKnop/machinery/v2/tasks"
 
 	amqpbackend "github.com/RichardKnop/machinery/v2/backends/amqp"
+	dynamodbbackend "github.com/RichardKnop/machinery/v2/backends/dynamodb"
+	backendsiface "github.com/RichardKnop/machinery/v2/backends/iface"
+	memcachebackend "github.com/RichardKnop/machinery/v2/backends/memcache"
+	mongobackend "github.com/RichardKnop/machinery/v2/backends/mongo"
+	redisbackend "github.com/RichardKnop/machinery/v2/backends/redis"
 	amqpbroker "github.com/RichardKnop/machinery/v2/brokers/amqp"
 	eagerlock "github.com/RichardKnop/machinery/v2/locks/eager"
 )
 
 // Tasks of a group often finish at the same time, so several of them try to trigger the chord
-func TestAmqpChordsTriggeredOnce(t *testing.T) {
+func TestChordsTriggeredOnce(t *testing.T) {
+	backends := map[string]func(t *testing.T, cnf *config.Config) (backendsiface.Backend, error){
+		"amqp": func(t *testing.T, cnf *config.Config) (backendsiface.Backend, error) {
+			cnf.ResultBackend = testenv.RabbitMQ(t)
+			return amqpbackend.New(cnf), nil
+		},
+		"dynamodb": func(t *testing.T, cnf *config.Config) (backendsiface.Backend, error) {
+			cnf.DynamoDB = setupDynamoDB(t)
+			return dynamodbbackend.New(cnf)
+		},
+		"memcache": func(t *testing.T, cnf *config.Config) (backendsiface.Backend, error) {
+			return memcachebackend.New(cnf, []string{testenv.Memcached(t)}), nil
+		},
+		"mongodb": func(t *testing.T, cnf *config.Config) (backendsiface.Backend, error) {
+			cnf.ResultBackend = testenv.MongoDB(t)
+			return mongobackend.New(cnf)
+		},
+		"redis (redigo)": func(t *testing.T, cnf *config.Config) (backendsiface.Backend, error) {
+			return redisbackend.New(cnf, testenv.Redis(t), "", "", "", 0), nil
+		},
+		"redis (go-redis)": func(t *testing.T, cnf *config.Config) (backendsiface.Backend, error) {
+			return redisbackend.NewGR(cnf, []string{testenv.Redis(t)}, 0), nil
+		},
+	}
+	for name, newBackend := range backends {
+		t.Run(name, func(t *testing.T) {
+			testChordsTriggeredOnce(t, newBackend)
+		})
+	}
+}
+
+func testChordsTriggeredOnce(t *testing.T, newBackend func(*testing.T, *config.Config) (backendsiface.Backend, error)) {
 	const (
 		chords    = 25
 		groupSize = 4
@@ -29,7 +65,6 @@ func TestAmqpChordsTriggeredOnce(t *testing.T) {
 	cnf := &config.Config{
 		Broker:          testenv.RabbitMQ(t),
 		DefaultQueue:    "chord_tasks",
-		ResultBackend:   testenv.RabbitMQ(t),
 		ResultsExpireIn: 3600,
 		AMQP: &config.AMQPConfig{
 			Exchange:      "chord_exchange",
@@ -38,7 +73,9 @@ func TestAmqpChordsTriggeredOnce(t *testing.T) {
 			PrefetchCount: 20,
 		},
 	}
-	server := machinery.NewServer(cnf, amqpbroker.New(cnf), amqpbackend.New(cnf), eagerlock.New())
+	backend, err := newBackend(t, cnf)
+	require.NoError(t, err)
+	server := machinery.NewServer(cnf, amqpbroker.New(cnf), backend, eagerlock.New())
 
 	var mu sync.Mutex
 	triggered := make(map[string]int)

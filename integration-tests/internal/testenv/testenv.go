@@ -28,6 +28,7 @@ const (
 	mongoDBImage   = "mongo:8"
 	pubSubImage    = "google/cloud-sdk:596.0.1-emulators"
 	elasticMQImage = "softwaremill/elasticmq-native:1.7.1"
+	dynamoDBImage  = "amazon/dynamodb-local:3.3.2"
 
 	startupTimeout = 3 * time.Minute
 
@@ -98,6 +99,15 @@ var (
 			testcontainers.WithWaitStrategyAndDeadline(startupTimeout,
 				wait.ForLog("Server started, listening on"),
 				wait.ForListeningPort("8085/tcp"),
+			),
+		},
+	}
+	dynamoDB = &service{
+		image: dynamoDBImage,
+		port:  "8000/tcp",
+		opts: []testcontainers.ContainerCustomizer{
+			testcontainers.WithWaitStrategyAndDeadline(startupTimeout,
+				wait.ForListeningPort("8000/tcp"),
 			),
 		},
 	}
@@ -234,6 +244,12 @@ func MongoDB(t testing.TB) string {
 func PubSub(t testing.TB) string {
 	t.Helper()
 	return pubSub.address(t)
+}
+
+// DynamoDB returns an endpoint of a running DynamoDB local.
+func DynamoDB(t testing.TB) string {
+	t.Helper()
+	return fmt.Sprintf("http://%s", dynamoDB.address(t))
 }
 
 // SQS returns an endpoint of a running ElasticMQ, an SQS compatible server.

@@ -1183,7 +1183,7 @@ Integration tests only require [Docker](https://www.docker.com/) to be running:
 make integration-test
 ```
 
-All required services (RabbitMQ, Redis, Memcached, MongoDB, an SQS compatible server and a Google Cloud Pub/Sub emulator) are started automatically in containers using [testcontainers-go](https://github.com/testcontainers/testcontainers-go), and removed when tests finish. The first run takes longer as it needs to download the images.
+All required services (RabbitMQ, Redis, Memcached, MongoDB, DynamoDB local, an SQS compatible server and a Google Cloud Pub/Sub emulator) are started automatically in containers using [testcontainers-go](https://github.com/testcontainers/testcontainers-go), and removed when tests finish. The first run takes longer as it needs to download the images.
 
 Integration tests live in a separate Go module in the `integration-tests` directory, so their dependencies are not added to projects using machinery. To run a single test:
 

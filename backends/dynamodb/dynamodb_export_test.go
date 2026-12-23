@@ -218,22 +218,6 @@ func (b *Backend) SetTaskStateForTest(taskState *tasks.TaskState) error {
 	return b.setTaskState(taskState)
 }
 
-func (b *Backend) ChordTriggeredForTest(groupUUID string) error {
-	return b.chordTriggered(groupUUID)
-}
-
-func (b *Backend) UpdateGroupMetaLockForTest(groupUUID string, status bool) error {
-	return b.updateGroupMetaLock(groupUUID, status)
-}
-
-func (b *Backend) UnlockGroupMetaForTest(groupUUID string) error {
-	return b.unlockGroupMeta(groupUUID)
-}
-
-func (b *Backend) LockGroupMetaForTest(groupUUID string) error {
-	return b.lockGroupMeta(groupUUID)
-}
-
 func (b *Backend) GetStatesForTest(taskUUIDs ...string) ([]*tasks.TaskState, error) {
 	return b.getStates(taskUUIDs)
 }

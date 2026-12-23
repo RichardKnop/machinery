@@ -109,16 +109,13 @@ func (b *Backend) TriggerChord(groupUUID string) (bool, error) {
 		return false, err
 	}
 
-	_, err = collection.UpdateOne(context.Background(), query, change, options.Update())
-
+	// Only one of several concurrent updates matches the query
+	result, err := collection.UpdateOne(context.Background(), query, change, options.Update())
 	if err != nil {
-		if err == mongo.ErrNoDocuments {
-			log.WARNING.Printf("Chord already triggered for group %s", groupUUID)
-			return false, nil
-		}
 		return false, err
 	}
-	return true, nil
+
+	return result.MatchedCount == 1, nil
 }
 
 // SetStatePending updates task state to PENDING

@@ -2,9 +2,11 @@ package dynamodb
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/RichardKnop/machinery/v2/backends/iface"
@@ -113,43 +115,31 @@ func (b *Backend) GroupTaskStates(groupUUID string, groupTaskCount int) ([]*task
 	return b.getStates(groupMeta.TaskUUIDs)
 }
 
-// TriggerChord ...
+// TriggerChord flags the chord as triggered. Returns false if it has already been triggered,
+// including by another task at the same time.
 func (b *Backend) TriggerChord(groupUUID string) (bool, error) {
-	// Get the group meta data
-	groupMeta, err := b.getGroupMeta(groupUUID)
+	_, err := b.client.UpdateItem(context.TODO(), &dynamodb.UpdateItemInput{
+		TableName: aws.String(b.cnf.DynamoDB.GroupMetasTable),
+		Key: map[string]types.AttributeValue{
+			"GroupUUID": &types.AttributeValueMemberS{Value: groupUUID},
+		},
+		ExpressionAttributeNames: map[string]string{
+			"#CT": "ChordTriggered",
+		},
+		ExpressionAttributeValues: map[string]types.AttributeValue{
+			":triggered":    &types.AttributeValueMemberBOOL{Value: true},
+			":notTriggered": &types.AttributeValueMemberBOOL{Value: false},
+		},
+		ConditionExpression: aws.String("#CT = :notTriggered"),
+		UpdateExpression:    aws.String("SET #CT = :triggered"),
+	})
 
-	if err != nil {
-		return false, err
-	}
-
-	// Chord has already been triggered, return false (should not trigger again)
-	if groupMeta.ChordTriggered {
+	var alreadyTriggered *types.ConditionalCheckFailedException
+	if errors.As(err, &alreadyTriggered) {
 		return false, nil
 	}
 
-	// If group meta is locked, wait until it's unlocked
-	for groupMeta.Lock {
-		groupMeta, _ = b.getGroupMeta(groupUUID)
-		log.WARNING.Printf("Group [%s] locked, waiting", groupUUID)
-		time.Sleep(time.Millisecond * 5)
-	}
-
-	// Acquire lock
-	if err = b.lockGroupMeta(groupUUID); err != nil {
-		return false, err
-	}
-	defer func() {
-		if err := b.unlockGroupMeta(groupUUID); err != nil {
-			log.ERROR.Printf("Failed to unlock group %s: %s", groupUUID, err)
-		}
-	}()
-
-	// update group meta data
-	err = b.chordTriggered(groupUUID)
-	if err != nil {
-		return false, err
-	}
-	return true, err
+	return err == nil, err
 }
 
 // SetStatePending ...
@@ -281,6 +271,10 @@ func (b *Backend) batchFetchTaskStates(taskUUIDs []string) ([]*tasks.TaskState, 
 		return nil, nil, fmt.Errorf("Got error when unmarshal map. Error: %v", err)
 	}
 
+	for _, state := range states {
+		decodeResultValues(state)
+	}
+
 	// Look for any unprocessed keys
 	var unfetchedKeys []string
 	if _, ok = result.UnprocessedKeys[tableName]; ok {
@@ -351,78 +345,6 @@ func (b *Backend) getGroupMeta(groupUUID string) (*tasks.GroupMeta, error) {
 	return item, nil
 }
 
-func (b *Backend) lockGroupMeta(groupUUID string) error {
-	err := b.updateGroupMetaLock(groupUUID, true)
-	if err != nil {
-		return err
-	}
-	return nil
-}
-
-func (b *Backend) unlockGroupMeta(groupUUID string) error {
-	err := b.updateGroupMetaLock(groupUUID, false)
-	if err != nil {
-		return err
-	}
-	return nil
-}
-
-func (b *Backend) updateGroupMetaLock(groupUUID string, status bool) error {
-	input := &dynamodb.UpdateItemInput{
-		ExpressionAttributeNames: map[string]string{
-			"#L": "Lock",
-		},
-		ExpressionAttributeValues: map[string]types.AttributeValue{
-			":l": &types.AttributeValueMemberBOOL{
-				Value: status,
-			},
-		},
-		Key: map[string]types.AttributeValue{
-			"GroupUUID": &types.AttributeValueMemberS{
-				Value: groupUUID,
-			},
-		},
-		ReturnValues:     types.ReturnValueUpdatedNew,
-		TableName:        aws.String(b.cnf.DynamoDB.GroupMetasTable),
-		UpdateExpression: aws.String("SET #L = :l"),
-	}
-
-	_, err := b.client.UpdateItem(context.TODO(), input)
-
-	if err != nil {
-		return err
-	}
-	return nil
-}
-
-func (b *Backend) chordTriggered(groupUUID string) error {
-	input := &dynamodb.UpdateItemInput{
-		ExpressionAttributeNames: map[string]string{
-			"#CT": "ChordTriggered",
-		},
-		ExpressionAttributeValues: map[string]types.AttributeValue{
-			":ct": &types.AttributeValueMemberBOOL{
-				Value: true,
-			},
-		},
-		Key: map[string]types.AttributeValue{
-			"GroupUUID": &types.AttributeValueMemberS{
-				Value: groupUUID,
-			},
-		},
-		ReturnValues:     types.ReturnValueUpdatedNew,
-		TableName:        aws.String(b.cnf.DynamoDB.GroupMetasTable),
-		UpdateExpression: aws.String("SET #CT = :ct"),
-	}
-
-	_, err := b.client.UpdateItem(context.TODO(), input)
-
-	if err != nil {
-		return err
-	}
-	return nil
-}
-
 func (b *Backend) setTaskState(taskState *tasks.TaskState) error {
 	expAttributeNames := map[string]string{
 		"#S": "State",
@@ -456,12 +378,16 @@ func (b *Backend) setTaskState(taskState *tasks.TaskState) error {
 		expAttributeNames["#R"] = "Results"
 		var results []types.AttributeValue
 		for _, r := range taskState.Results {
+			value, err := encodeResultValue(r)
+			if err != nil {
+				return err
+			}
 			avMap := map[string]types.AttributeValue{
 				"Type": &types.AttributeValueMemberS{
 					Value: r.Type,
 				},
 				"Value": &types.AttributeValueMemberS{
-					Value: fmt.Sprintf("%v", r.Value),
+					Value: value,
 				},
 			}
 			rs := &types.AttributeValueMemberM{
@@ -575,7 +501,38 @@ func (b *Backend) unmarshalTaskStateGetItemResult(result *dynamodb.GetItemOutput
 		log.ERROR.Printf("Got error when unmarshal map. Error: %v", err)
 		return nil, err
 	}
+	decodeResultValues(&state)
 	return &state, nil
+}
+
+// encodeResultValue returns the value of a result as a string, which is how they are stored
+func encodeResultValue(result *tasks.TaskResult) (string, error) {
+	if !strings.HasPrefix(result.Type, "[]") {
+		return fmt.Sprintf("%v", result.Value), nil
+	}
+
+	encoded, err := json.Marshal(result.Value)
+	return string(encoded), err
+}
+
+// decodeResultValues converts values of results from strings, see encodeResultValue. Values
+// which cannot be converted are left as they are.
+func decodeResultValues(taskState *tasks.TaskState) {
+	for _, result := range taskState.Results {
+		value, ok := result.Value.(string)
+		if !ok || result.Type == "string" {
+			continue
+		}
+
+		var decoded interface{}
+		decoder := json.NewDecoder(strings.NewReader(value))
+		decoder.UseNumber()
+		if err := decoder.Decode(&decoded); err != nil {
+			log.WARNING.Printf("Failed to decode a result of task %s: %s", taskState.TaskUUID, err)
+			continue
+		}
+		result.Value = decoded
+	}
 }
 
 func (b *Backend) checkRequiredTablesIfExist() error {
