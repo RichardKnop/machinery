@@ -186,8 +186,7 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 		}
 	}()
 
-	// A goroutine to watch for delayed tasks and push them to deliveries
-	// channel for consumption by the worker
+	// A goroutine to watch for delayed tasks and move them to their queue once they are due
 	delayedDone := make(chan struct{})
 	go func() {
 		defer close(delayedDone)
@@ -201,25 +200,12 @@ func (b *Broker) StartConsuming(consumerTag string, concurrency int, taskProcess
 				return
 			default:
 				task, err := b.nextDelayedTask(b.redisDelayedTasksKey)
-				if err != nil {
-					// There are no tasks, or another worker took it
-					if !errors.Is(err, redis.ErrNil) {
-						log.Warn("Failed to receive delayed tasks", "error", err)
-						pause()
-					}
-					continue
+				if err == nil {
+					err = moveDelayedTask(b.eval, b.redisDelayedTasksKey, task, b.AdjustRoutingKey)
 				}
-
-				signature := new(tasks.Signature)
-				decoder := json.NewDecoder(bytes.NewReader(task))
-				decoder.UseNumber()
-				if err := decoder.Decode(signature); err != nil {
-					log.Error("Failed to read a delayed task", "error", errs.NewErrCouldNotUnmarshalTaskSignature(task, err))
-					continue
-				}
-
-				if err := b.Publish(context.Background(), signature); err != nil {
-					log.Error("Failed to publish a delayed task", "task_uuid", signature.UUID, "error", err)
+				if err != nil && !errors.Is(err, redis.ErrNil) {
+					log.Warn("Failed to receive delayed tasks", "error", err)
+					pause()
 				}
 			}
 		}
@@ -508,28 +494,8 @@ func (b *Broker) nextTask(queue string) (result []byte, err error) {
 	return result, nil
 }
 
-// nextDelayedTask pops a value from the ZSET key using WATCH/MULTI/EXEC commands.
-// https://github.com/gomodule/redigo/blob/master/redis/zpop_example_test.go
-func (b *Broker) nextDelayedTask(key string) (result []byte, err error) {
-	conn := b.open()
-	defer conn.Close()
-
-	defer func() {
-		// Return connection to normal state on error.
-		// https://redis.io/commands/discard
-		// https://redis.io/commands/unwatch
-		if err == redis.ErrNil {
-			_, _ = conn.Do("UNWATCH")
-		} else if err != nil {
-			_, _ = conn.Do("DISCARD")
-		}
-	}()
-
-	var (
-		items [][]byte
-		reply interface{}
-	)
-
+// nextDelayedTask returns the first delayed task which is due, or redis.ErrNil. It is not removed.
+func (b *Broker) nextDelayedTask(key string) ([]byte, error) {
 	pollPeriod := 500 // default poll period for delayed tasks
 	if b.GetConfig().Redis != nil {
 		configuredPollPeriod := b.GetConfig().Redis.DelayedTasksPollPeriod
@@ -539,49 +505,29 @@ func (b *Broker) nextDelayedTask(key string) (result []byte, err error) {
 			pollPeriod = configuredPollPeriod
 		}
 	}
+	// Space out queries to ZSET so we don't bombard redis
+	// server with relentless ZRANGEBYSCOREs
+	time.Sleep(time.Duration(pollPeriod) * time.Millisecond)
 
-	for {
-		// Space out queries to ZSET so we don't bombard redis
-		// server with relentless ZRANGEBYSCOREs
-		time.Sleep(time.Duration(pollPeriod) * time.Millisecond)
-		if _, err = conn.Do("WATCH", key); err != nil {
-			return
-		}
+	conn := b.open()
+	defer conn.Close()
 
-		now := time.Now().UTC().UnixNano()
-
-		// https://redis.io/commands/zrangebyscore
-		items, err = redis.ByteSlices(conn.Do(
-			"ZRANGEBYSCORE",
-			key,
-			0,
-			now,
-			"LIMIT",
-			0,
-			1,
-		))
-		if err != nil {
-			return
-		}
-		if len(items) != 1 {
-			err = redis.ErrNil
-			return
-		}
-
-		_ = conn.Send("MULTI")
-		_ = conn.Send("ZREM", key, items[0])
-		reply, err = conn.Do("EXEC")
-		if err != nil {
-			return
-		}
-
-		if reply != nil {
-			result = items[0]
-			break
-		}
+	items, err := redis.ByteSlices(conn.Do("ZRANGEBYSCORE", key, 0, time.Now().UnixNano(), "LIMIT", 0, 1))
+	if err != nil {
+		return nil, err
 	}
+	if len(items) == 0 {
+		return nil, redis.ErrNil
+	}
+	return items[0], nil
+}
 
-	return
+// eval runs a script which returns a number
+func (b *Broker) eval(script string, keys []string, args ...any) (int64, error) {
+	conn := b.open()
+	defer conn.Close()
+
+	return redis.Int64(redis.NewScript(len(keys), script).Do(conn, redis.Args{}.AddFlat(keys).Add(args...)...))
 }
 
 // open returns or creates instance of Redis connection

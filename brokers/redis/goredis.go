@@ -177,8 +177,7 @@ func (b *BrokerGR) StartConsuming(consumerTag string, concurrency int, taskProce
 		}
 	}()
 
-	// A goroutine to watch for delayed tasks and push them to deliveries
-	// channel for consumption by the worker
+	// A goroutine to watch for delayed tasks and move them to their queue once they are due
 	delayedDone := make(chan struct{})
 	go func() {
 		defer close(delayedDone)
@@ -192,25 +191,12 @@ func (b *BrokerGR) StartConsuming(consumerTag string, concurrency int, taskProce
 				return
 			default:
 				task, err := b.nextDelayedTask(b.redisDelayedTasksKey)
-				if err != nil {
-					// There are no tasks, or another worker took it
-					if !errors.Is(err, redis.Nil) && !errors.Is(err, redis.TxFailedErr) {
-						log.Warn("Failed to receive delayed tasks", "error", err)
-						pause()
-					}
-					continue
+				if err == nil {
+					err = moveDelayedTask(b.eval, b.redisDelayedTasksKey, task, b.AdjustRoutingKey)
 				}
-
-				signature := new(tasks.Signature)
-				decoder := json.NewDecoder(bytes.NewReader(task))
-				decoder.UseNumber()
-				if err := decoder.Decode(signature); err != nil {
-					log.Error("Failed to read a delayed task", "error", errs.NewErrCouldNotUnmarshalTaskSignature(task, err))
-					continue
-				}
-
-				if err := b.Publish(context.Background(), signature); err != nil {
-					log.Error("Failed to publish a delayed task", "task_uuid", signature.UUID, "error", err)
+				if err != nil && !errors.Is(err, redis.Nil) {
+					log.Warn("Failed to receive delayed tasks", "error", err)
+					pause()
 				}
 			}
 		}
@@ -441,23 +427,8 @@ func (b *BrokerGR) nextTask(queue string) (result []byte, err error) {
 	return result, nil
 }
 
-// nextDelayedTask pops a value from the ZSET key using WATCH/MULTI/EXEC commands.
-func (b *BrokerGR) nextDelayedTask(key string) (result []byte, err error) {
-
-	//pipe := b.rclient.Pipeline()
-	//
-	//defer func() {
-	//	// Return connection to normal state on error.
-	//	// https://redis.io/commands/discard
-	//	if err != nil {
-	//		pipe.Discard()
-	//	}
-	//}()
-
-	var (
-		items []string
-	)
-
+// nextDelayedTask returns the first delayed task which is due, or redis.Nil. It is not removed.
+func (b *BrokerGR) nextDelayedTask(key string) ([]byte, error) {
 	pollPeriod := 500 // default poll period for delayed tasks
 	if b.GetConfig().Redis != nil {
 		configuredPollPeriod := b.GetConfig().Redis.DelayedTasksPollPeriod
@@ -467,47 +438,26 @@ func (b *BrokerGR) nextDelayedTask(key string) (result []byte, err error) {
 			pollPeriod = configuredPollPeriod
 		}
 	}
+	// Space out queries to ZSET so we don't bombard redis
+	// server with relentless ZRANGEBYSCOREs
+	time.Sleep(time.Duration(pollPeriod) * time.Millisecond)
 
-	for {
-		// Space out queries to ZSET so we don't bombard redis
-		// server with relentless ZRANGEBYSCOREs
-		time.Sleep(time.Duration(pollPeriod) * time.Millisecond)
-		watchFunc := func(tx *redis.Tx) error {
-
-			now := time.Now().UTC().UnixNano()
-
-			// https://redis.io/commands/zrangebyscore
-			ctx := context.Background()
-			//nolint:staticcheck // The command replacing it needs Redis 6.2
-			items, err = tx.ZRevRangeByScore(ctx, key, &redis.ZRangeBy{
-				Min: "0", Max: strconv.FormatInt(now, 10), Offset: 0, Count: 1,
-			}).Result()
-			if err != nil {
-				return err
-			}
-			if len(items) != 1 {
-				return redis.Nil
-			}
-
-			// only return the first zrange value if there are no other changes in this key
-			// to make sure a delayed task would only be consumed once
-			_, err = tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
-				pipe.ZRem(ctx, key, items[0])
-				result = []byte(items[0])
-				return nil
-			})
-
-			return err
-		}
-
-		if err = b.rclient.Watch(context.Background(), watchFunc, key); err != nil {
-			return
-		} else {
-			break
-		}
+	//nolint:staticcheck // The command replacing it needs Redis 6.2
+	items, err := b.rclient.ZRangeByScore(context.Background(), key, &redis.ZRangeBy{
+		Min: "0", Max: strconv.FormatInt(time.Now().UnixNano(), 10), Count: 1,
+	}).Result()
+	if err != nil {
+		return nil, err
 	}
+	if len(items) == 0 {
+		return nil, redis.Nil
+	}
+	return []byte(items[0]), nil
+}
 
-	return
+// eval runs a script which returns a number
+func (b *BrokerGR) eval(script string, keys []string, args ...any) (int64, error) {
+	return redis.NewScript(script).Run(context.Background(), b.rclient, keys, args...).Int64()
 }
 
 func (b *BrokerGR) requeueMessage(delivery []byte, taskProcessor iface.TaskProcessor) {
