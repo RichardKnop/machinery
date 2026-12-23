@@ -296,7 +296,7 @@ Locks make sure that only one server sends a [periodic task](#periodic-tasks--wo
 lock := eagerlock.New()
 ```
 
-Otherwise use the Redis one. The last argument is the number of retries, and has to be at least 1:
+Otherwise use the Redis one. The last argument is how many times to try again if another server holds the lock:
 
 ```go
 lock := redislock.New(cnf, []string{"localhost:6379"}, 0, 3)
@@ -379,7 +379,7 @@ import (
   eagerlock "github.com/RichardKnop/machinery/v2/locks/eager"
 )
 
-var cnf = &config.Config{
+cnf := &config.Config{
   Broker:        "amqp://guest:guest@localhost:5672/",
   DefaultQueue:  "machinery_tasks",
   ResultBackend: "amqp://guest:guest@localhost:5672/",
@@ -512,8 +512,9 @@ Ideally, tasks should be idempotent which means there will be no unintended cons
 A signature wraps calling arguments, execution options (such as immutability) and success/error callbacks of a task so it can be sent across the wire to workers. Task signatures implement a simple interface:
 
 ```go
-// Arg represents a single argument passed to invocation fo a task
+// Arg represents a single argument passed to invocation of a task
 type Arg struct {
+  Name  string
   Type  string
   Value any
 }
@@ -674,7 +675,7 @@ signature.RetryCount = 3
 Alternatively, you can return `tasks.ErrRetryTaskLater` from your task and specify duration after which the task should be retried, e.g.:
 
 ```go
-return tasks.NewErrRetryTaskLater("some error", 4 * time.Hour)
+return tasks.NewErrRetryTaskLater("some error", 4*time.Hour)
 ```
 
 Your own error types can do the same by implementing `tasks.Retriable`. They can also be wrapped:
@@ -723,30 +724,35 @@ const (
 ```go
 // TaskResult represents an actual return value of a processed task
 type TaskResult struct {
-  Type  string      `bson:"type"`
-  Value any `bson:"value"`
+  Type  string `bson:"type"`
+  Value any    `bson:"value"`
 }
 
 // TaskState represents a state of a task
 type TaskState struct {
   TaskUUID  string        `bson:"_id"`
+  TaskName  string        `bson:"task_name"`
   State     string        `bson:"state"`
   Results   []*TaskResult `bson:"results"`
   Error     string        `bson:"error"`
+  CreatedAt time.Time     `bson:"created_at"`
+  TTL       int64         `bson:"ttl,omitempty"`
 }
 
 // GroupMeta stores useful metadata about tasks within the same group
 // E.g. UUIDs of all tasks which are used in order to check if all tasks
 // completed successfully or not and thus whether to trigger chord callback
 type GroupMeta struct {
-  GroupUUID      string   `bson:"_id"`
-  TaskUUIDs      []string `bson:"task_uuids"`
-  ChordTriggered bool     `bson:"chord_triggered"`
-  Lock           bool     `bson:"lock"`
+  GroupUUID      string    `bson:"_id"`
+  TaskUUIDs      []string  `bson:"task_uuids"`
+  ChordTriggered bool      `bson:"chord_triggered"`
+  Lock           bool      `bson:"lock"`
+  CreatedAt      time.Time `bson:"created_at"`
+  TTL            int64     `bson:"ttl,omitempty"`
 }
 ```
 
-`TaskResult` represents a slice of return values of a processed task.
+`TaskResult` represents one of the return values of a processed task.
 
 `TaskState` struct will be serialized and stored every time a task state changes.
 
@@ -783,12 +789,12 @@ for _, result := range results {
 
 #### Error Handling
 
-When a task returns with an error, the default behavior is to first attempty to retry the task if it's retriable, otherwise log the error and then eventually call any error callbacks.
+When a task returns with an error, the default behavior is to first attempt to retry the task if it's retriable, otherwise log the error and then eventually call any error callbacks.
 
 To customize this, you can set a custom error handler on the worker which can do more than just logging after retries fail and error callbacks are triggered:
 
 ```go
-worker.SetErrorHandler(func (err error) {
+worker.SetErrorHandler(func(err error) {
   customHandler(err)
 })
 ```

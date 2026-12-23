@@ -131,7 +131,11 @@ func worker() error {
 	worker.SetErrorHandler(errorHandler)
 	worker.SetPreTaskHandler(preTaskHandler)
 
-	return worker.Launch()
+	// Launch returns this error after stopping the worker, for example using Ctrl+C
+	if err := worker.Launch(); !errors.Is(err, machinery.ErrWorkerQuitGracefully) {
+		return err
+	}
+	return nil
 }
 
 func send() error {
