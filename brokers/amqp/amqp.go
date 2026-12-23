@@ -45,6 +45,9 @@ type connectionKey struct {
 	bindingKey string
 }
 
+// errDeliveriesClosed is returned when the channel to RabbitMQ is closed for an unknown reason
+var errDeliveriesClosed = errors.New("Channel receiving messages is closed")
+
 // New creates new Broker instance
 func New(cnf *config.Config) iface.Broker {
 	return &Broker{Broker: common.NewBroker(cnf), AMQPConnector: common.AMQPConnector{}, connections: make(map[connectionKey]*AMQPConnection)}
@@ -297,13 +300,29 @@ func (b *Broker) consume(deliveries <-chan amqp.Delivery, concurrency int, taskP
 	// a worker, that is, it avoids a possible deadlock
 	errorsChan := make(chan error, 1)
 
+	// Only the first error is returned, tasks failing after that must not wait for it to be read.
+	// Otherwise StopConsuming would wait for them forever.
+	done := make(chan struct{})
+	defer close(done)
+
 	for {
 		select {
 		case amqpErr := <-amqpCloseChan:
 			return amqpErr
 		case err := <-errorsChan:
 			return err
-		case d := <-deliveries:
+		case d, open := <-deliveries:
+			if !open {
+				select {
+				case amqpErr := <-amqpCloseChan:
+					if amqpErr != nil {
+						return amqpErr
+					}
+				default:
+				}
+				return errDeliveriesClosed
+			}
+
 			if concurrency > 0 {
 				// get worker from pool (blocks until one is available)
 				<-pool
@@ -315,7 +334,11 @@ func (b *Broker) consume(deliveries <-chan amqp.Delivery, concurrency int, taskP
 			// can be processed concurrently
 			go func() {
 				if err := b.consumeOne(d, taskProcessor, true); err != nil {
-					errorsChan <- err
+					select {
+					case errorsChan <- err:
+					case <-done:
+						log.ERROR.Printf("Error when consuming a task: %s", err)
+					}
 				}
 
 				b.processingWG.Done()
