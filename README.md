@@ -96,10 +96,10 @@ cnf, err := config.NewFromEnvironment()
 Or load from YAML file:
 
 ```go
-cnf, err := config.NewFromYaml("config.yml", true)
+cnf, err := config.NewFromYaml("config.yml", false)
 ```
 
-Second boolean flag enables live reloading of configuration every 10 seconds. Use `false` to disable live reloading.
+The second argument enables reloading the file every 10 seconds. This is deprecated, always use `false`. It is not safe while the configuration is being used, discards settings made in code, and most settings are only read when starting. Restart the application to change its configuration instead.
 
 The configuration is passed to the constructors of the broker, the result backend and the server. Only AMQP, AWS SQS and MongoDB are located using the `Broker` and `ResultBackend` URLs of the configuration. The others take their address as arguments of their constructor.
 

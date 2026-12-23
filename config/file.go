@@ -9,7 +9,11 @@ import (
 	"gopkg.in/yaml.v2"
 )
 
-// NewFromYaml creates a config object from YAML file
+// NewFromYaml creates a config object from YAML file.
+//
+// keepReloading loads the file again every 10 seconds. It is deprecated and should be false, as it
+// changes the config while it is being used, and discards settings which are not in the file.
+// Restart the application to change its config instead.
 func NewFromYaml(cnfPath string, keepReloading bool) (*Config, error) {
 	cnf, err := fromFile(cnfPath)
 	if err != nil {
@@ -19,6 +23,8 @@ func NewFromYaml(cnfPath string, keepReloading bool) (*Config, error) {
 	log.Info("Successfully loaded config from a file", "path", cnfPath)
 
 	if keepReloading {
+		log.Warn("Reloading the config is deprecated, as it is not safe while the config is being used", "path", cnfPath)
+
 		// Open a goroutine to watch remote changes forever
 		go func() {
 			for {
