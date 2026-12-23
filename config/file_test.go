@@ -1,6 +1,9 @@
 package config_test
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/RichardKnop/machinery/v2/config"
@@ -114,4 +117,16 @@ func TestConfigsAreIndependent(t *testing.T) {
 	assert.Equal(t, "any", second.AMQP.QueueBindingArgs["x-match"])
 	assert.Equal(t, 12, second.Redis.MaxIdle)
 	assert.Equal(t, "task_states_table", second.DynamoDB.TaskStatesTable)
+}
+
+func TestNewFromLargeYaml(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "config.yml")
+	content := "broker: broker\n# " + strings.Repeat("x", 10_000) + "\ndefault_queue: last_setting\n"
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+
+	cnf, err := config.NewFromYaml(path, false)
+	require.NoError(t, err)
+	assert.Equal(t, "last_setting", cnf.DefaultQueue)
 }
