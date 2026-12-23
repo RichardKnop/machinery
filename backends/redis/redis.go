@@ -292,10 +292,10 @@ func (b *Backend) getGroupMeta(conn redis.Conn, groupUUID string) (*tasks.GroupM
 func (b *Backend) getStates(conn redis.Conn, taskUUIDs ...string) ([]*tasks.TaskState, error) {
 	taskStates := make([]*tasks.TaskState, len(taskUUIDs))
 
-	// conn.Do requires []interface{}... can't pass []string unfortunately
-	taskUUIDInterfaces := make([]interface{}, len(taskUUIDs))
+	// conn.Do requires []any... can't pass []string unfortunately
+	taskUUIDInterfaces := make([]any, len(taskUUIDs))
 	for i, taskUUID := range taskUUIDs {
-		taskUUIDInterfaces[i] = interface{}(taskUUID)
+		taskUUIDInterfaces[i] = any(taskUUID)
 	}
 
 	reply, err := redis.Values(conn.Do("MGET", taskUUIDInterfaces...))

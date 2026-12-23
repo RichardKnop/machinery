@@ -220,7 +220,7 @@ func TestDelayedTasks(t *testing.T) {
 			server, fake := newServerWithFake(t)
 			server.GetBroker().(*gcppubsub.Broker).MaxExtension = maxExtension
 			delayed, other := make(chan time.Time, 10), make(chan struct{}, 10)
-			require.NoError(t, server.RegisterTasks(map[string]interface{}{
+			require.NoError(t, server.RegisterTasks(map[string]any{
 				"delayed": func() error { delayed <- time.Now(); return nil },
 				"other":   func() error { other <- struct{}{}; return nil },
 			}))

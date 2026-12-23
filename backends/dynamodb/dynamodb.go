@@ -27,7 +27,7 @@ const (
 	MaxFetchAttempts = 3
 )
 
-// Backend ...
+// Backend represents a DynamoDB result backend
 type Backend struct {
 	common.Backend
 	cnf    *config.Config
@@ -58,7 +58,7 @@ func New(cnf *config.Config) (iface.Backend, error) {
 	return backend, nil
 }
 
-// InitGroup ...
+// InitGroup saves the UUIDs of all tasks of a group
 func (b *Backend) InitGroup(groupUUID string, taskUUIDs []string) error {
 	meta := tasks.GroupMeta{
 		GroupUUID: groupUUID,
@@ -84,7 +84,7 @@ func (b *Backend) InitGroup(groupUUID string, taskUUIDs []string) error {
 	return nil
 }
 
-// GroupCompleted ...
+// GroupCompleted returns true if all tasks of a group have finished
 func (b *Backend) GroupCompleted(groupUUID string, groupTaskCount int) (bool, error) {
 	groupMeta, err := b.getGroupMeta(groupUUID)
 	if err != nil {
@@ -105,7 +105,7 @@ func (b *Backend) GroupCompleted(groupUUID string, groupTaskCount int) (bool, er
 	return countSuccessTasks == groupTaskCount, nil
 }
 
-// GroupTaskStates ...
+// GroupTaskStates returns the states of all tasks of a group
 func (b *Backend) GroupTaskStates(groupUUID string, groupTaskCount int) ([]*tasks.TaskState, error) {
 	groupMeta, err := b.getGroupMeta(groupUUID)
 	if err != nil {
@@ -142,46 +142,46 @@ func (b *Backend) TriggerChord(groupUUID string) (bool, error) {
 	return err == nil, err
 }
 
-// SetStatePending ...
+// SetStatePending updates the state of a task to PENDING
 func (b *Backend) SetStatePending(signature *tasks.Signature) error {
 	taskState := tasks.NewPendingTaskState(signature)
 	// taskUUID is the primary key of the table, so a new task need to be created first, instead of using dynamodb.UpdateItemInput directly
 	return b.initTaskState(taskState)
 }
 
-// SetStateReceived ...
+// SetStateReceived updates the state of a task to RECEIVED
 func (b *Backend) SetStateReceived(signature *tasks.Signature) error {
 	taskState := tasks.NewReceivedTaskState(signature)
 	return b.setTaskState(taskState)
 }
 
-// SetStateStarted ...
+// SetStateStarted updates the state of a task to STARTED
 func (b *Backend) SetStateStarted(signature *tasks.Signature) error {
 	taskState := tasks.NewStartedTaskState(signature)
 	return b.setTaskState(taskState)
 }
 
-// SetStateRetry ...
+// SetStateRetry updates the state of a task to RETRY
 func (b *Backend) SetStateRetry(signature *tasks.Signature) error {
 	taskState := tasks.NewRetryTaskState(signature)
 	return b.setTaskState(taskState)
 }
 
-// SetStateSuccess ...
+// SetStateSuccess updates the state of a task to SUCCESS, and saves its results
 func (b *Backend) SetStateSuccess(signature *tasks.Signature, results []*tasks.TaskResult) error {
 	taskState := tasks.NewSuccessTaskState(signature, results)
 	taskState.TTL = b.getExpirationTime()
 	return b.setTaskState(taskState)
 }
 
-// SetStateFailure ...
+// SetStateFailure updates the state of a task to FAILURE, and saves its error
 func (b *Backend) SetStateFailure(signature *tasks.Signature, err string) error {
 	taskState := tasks.NewFailureTaskState(signature, err)
 	taskState.TTL = b.getExpirationTime()
 	return b.updateToFailureStateWithError(taskState)
 }
 
-// GetState ...
+// GetState returns the state of a task
 func (b *Backend) GetState(taskUUID string) (*tasks.TaskState, error) {
 	result, err := b.client.GetItem(context.TODO(), &dynamodb.GetItemInput{
 		TableName: aws.String(b.cnf.DynamoDB.TaskStatesTable),
@@ -290,7 +290,7 @@ func (b *Backend) batchFetchTaskStates(taskUUIDs []string) ([]*tasks.TaskState, 
 	return states, unfetchedKeys, nil
 }
 
-// PurgeState ...
+// PurgeState deletes the state of a task
 func (b *Backend) PurgeState(taskUUID string) error {
 	input := &dynamodb.DeleteItemInput{
 		Key: map[string]types.AttributeValue{
@@ -308,7 +308,7 @@ func (b *Backend) PurgeState(taskUUID string) error {
 	return nil
 }
 
-// PurgeGroupMeta ...
+// PurgeGroupMeta deletes the metadata of a group
 func (b *Backend) PurgeGroupMeta(groupUUID string) error {
 	input := &dynamodb.DeleteItemInput{
 		Key: map[string]types.AttributeValue{
@@ -527,7 +527,7 @@ func decodeResultValues(taskState *tasks.TaskState) {
 			continue
 		}
 
-		var decoded interface{}
+		var decoded any
 		decoder := json.NewDecoder(strings.NewReader(value))
 		decoder.UseNumber()
 		if err := decoder.Decode(&decoded); err != nil {

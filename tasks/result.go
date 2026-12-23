@@ -8,11 +8,11 @@ import (
 
 // TaskResult represents an actual return value of a processed task
 type TaskResult struct {
-	Type  string      `bson:"type"`
-	Value interface{} `bson:"value"`
+	Type  string `bson:"type"`
+	Value any    `bson:"value"`
 }
 
-// ReflectTaskResults ...
+// ReflectTaskResults converts task results to values of their types
 func ReflectTaskResults(taskResults []*TaskResult) ([]reflect.Value, error) {
 	resultValues := make([]reflect.Value, len(taskResults))
 	for i, taskResult := range taskResults {
@@ -25,7 +25,7 @@ func ReflectTaskResults(taskResults []*TaskResult) ([]reflect.Value, error) {
 	return resultValues, nil
 }
 
-// HumanReadableResults ...
+// HumanReadableResults formats results for logs. Several results are separated by commas, in brackets.
 func HumanReadableResults(results []reflect.Value) string {
 	if len(results) == 1 {
 		return fmt.Sprintf("%v", results[0].Interface())

@@ -23,7 +23,7 @@ var (
 	}
 )
 
-// RedisConnector ...
+// RedisConnector creates connection pools of redigo
 type RedisConnector struct{}
 
 // NewPool returns a new pool of Redis connections

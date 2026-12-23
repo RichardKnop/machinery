@@ -8,7 +8,7 @@ import (
 	amqp "github.com/rabbitmq/amqp091-go"
 )
 
-// AMQPConnector ...
+// AMQPConnector opens connections to RabbitMQ, and declares exchanges and queues
 type AMQPConnector struct{}
 
 // Connect opens a connection to RabbitMQ, declares an exchange, opens a channel,

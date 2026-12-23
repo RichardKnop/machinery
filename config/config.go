@@ -75,10 +75,10 @@ type Config struct {
 }
 
 // QueueBindingArgs arguments which are used when binding to the exchange
-type QueueBindingArgs map[string]interface{}
+type QueueBindingArgs map[string]any
 
 // QueueDeclareArgs arguments which are used when declaring a queue
-type QueueDeclareArgs map[string]interface{}
+type QueueDeclareArgs map[string]any
 
 // AMQPConfig wraps RabbitMQ related configuration
 type AMQPConfig struct {
@@ -111,7 +111,7 @@ type SQSConfig struct {
 	VisibilityHeartBeat bool `yaml:"visibility_hearth_beat" envconfig:"SQS_VISIBILITY_HEARTBEAT"`
 }
 
-// RedisConfig ...
+// RedisConfig has the settings of the Redis broker, result backend and lock
 type RedisConfig struct {
 	// Maximum number of idle connections in the pool.
 	// Default: 10
@@ -175,7 +175,7 @@ type GCPPubSubConfig struct {
 	MaxExtension time.Duration
 }
 
-// MongoDBConfig ...
+// MongoDBConfig has the settings of the MongoDB result backend
 type MongoDBConfig struct {
 	Client   *mongo.Client
 	Database string
@@ -185,7 +185,7 @@ type MongoDBConfig struct {
 // envconfig.Decoder can control its own deserialization)
 func (args *QueueBindingArgs) Decode(value string) error {
 	pairs := strings.Split(value, ",")
-	mp := make(map[string]interface{}, len(pairs))
+	mp := make(map[string]any, len(pairs))
 	for _, pair := range pairs {
 		kvpair := strings.Split(pair, ":")
 		if len(kvpair) != 2 {

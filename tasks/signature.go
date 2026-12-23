@@ -13,13 +13,13 @@ import (
 
 // Arg represents a single argument passed to invocation fo a task
 type Arg struct {
-	Name  string      `bson:"name"`
-	Type  string      `bson:"type"`
-	Value interface{} `bson:"value"`
+	Name  string `bson:"name"`
+	Type  string `bson:"type"`
+	Value any    `bson:"value"`
 }
 
 // Headers represents the headers which should be used to direct the task
-type Headers map[string]interface{}
+type Headers map[string]any
 
 // Get returns the value of a header, or an empty string if it is not a string. Together with Set and
 // Keys, it implements propagation.TextMapCarrier of OpenTelemetry, to continue traces in workers.

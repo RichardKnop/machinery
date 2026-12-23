@@ -13,7 +13,7 @@ import (
 	"github.com/RichardKnop/machinery/v2/log"
 )
 
-// ErrTaskPanicked ...
+// ErrTaskPanicked is the error of a task which panicked with a value which is not an error or a string
 var ErrTaskPanicked = errors.New("Invoking task caused a panic")
 
 // Task wraps a signature and methods used to reflect task arguments and
@@ -50,7 +50,7 @@ func ContextWithSignature(ctx context.Context, signature *Signature) context.Con
 }
 
 // NewWithSignature is the same as New but injects the signature
-func NewWithSignature(taskFunc interface{}, signature *Signature) (*Task, error) {
+func NewWithSignature(taskFunc any, signature *Signature) (*Task, error) {
 	args := signature.Args
 	ctx := context.Background()
 	ctx = ContextWithSignature(ctx, signature)
@@ -76,7 +76,7 @@ func NewWithSignature(taskFunc interface{}, signature *Signature) (*Task, error)
 
 // New tries to use reflection to convert the function and arguments
 // into a reflect.Value and prepare it for invocation
-func New(taskFunc interface{}, args []Arg) (*Task, error) {
+func New(taskFunc any, args []Arg) (*Task, error) {
 	task := &Task{
 		TaskFunc: reflect.ValueOf(taskFunc),
 		Context:  context.Background(),

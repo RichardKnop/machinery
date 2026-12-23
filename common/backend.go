@@ -19,7 +19,8 @@ func (b *Backend) GetConfig() *config.Config {
 	return b.cnf
 }
 
-// IsAMQP ...
+// IsAMQP returns whether results have to be purged after reading them. It is false unless a backend
+// overrides it.
 func (b *Backend) IsAMQP() bool {
 	return false
 }

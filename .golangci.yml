@@ -35,6 +35,11 @@ formatters:
   enable:
     - gofmt
     - goimports
+  settings:
+    gofmt:
+      rewrite-rules:
+        - pattern: 'interface{}'
+          replacement: 'any'
 
 issues:
   max-issues-per-linter: 0

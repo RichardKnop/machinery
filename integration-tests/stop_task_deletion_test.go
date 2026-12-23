@@ -44,7 +44,7 @@ func TestStopTaskDeletionOnError(t *testing.T) {
 			}
 			server := machinery.NewServer(cnf, newBroker(cnf), nullbackend.New(), eagerlock.New())
 			finished := make(chan struct{})
-			require.NoError(t, server.RegisterTasks(map[string]interface{}{
+			require.NoError(t, server.RegisterTasks(map[string]any{
 				"fail":   func() error { return errors.New("failed") },
 				"finish": func() error { close(finished); return nil },
 			}))

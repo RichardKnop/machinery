@@ -12,7 +12,7 @@ import (
 	"github.com/RichardKnop/machinery/v2/tasks"
 )
 
-// ErrGroupNotFound ...
+// ErrGroupNotFound is returned if a group does not exist
 type ErrGroupNotFound struct {
 	groupUUID string
 }
@@ -27,7 +27,7 @@ func (e ErrGroupNotFound) Error() string {
 	return fmt.Sprintf("Group not found: %v", e.groupUUID)
 }
 
-// ErrTasknotFound ...
+// ErrTasknotFound is returned if a task does not exist
 type ErrTasknotFound struct {
 	taskUUID string
 }

@@ -24,7 +24,7 @@ func (e *rateLimitError) RetryIn() time.Duration { return e.wait }
 func TestRetriableErrors(t *testing.T) {
 	t.Parallel()
 
-	for name, task := range map[string]interface{}{
+	for name, task := range map[string]any{
 		"ErrRetryTaskLater":         func() error { return tasks.NewErrRetryTaskLater("later", time.Hour) },
 		"wrapped ErrRetryTaskLater": func() error { return fmt.Errorf("failed: %w", tasks.NewErrRetryTaskLater("later", time.Hour)) },
 		"custom error":              func() error { return &rateLimitError{time.Hour} },

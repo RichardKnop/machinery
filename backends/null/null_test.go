@@ -34,7 +34,7 @@ func TestGroupsAndChords(t *testing.T) {
 	broker.(eagerbroker.Mode).AssignWorker(worker)
 
 	runs, callbacks := 0, 0
-	require.NoError(t, server.RegisterTasks(map[string]interface{}{
+	require.NoError(t, server.RegisterTasks(map[string]any{
 		"task":     func() error { runs++; return nil },
 		"callback": func() error { callbacks++; return nil },
 	}))
