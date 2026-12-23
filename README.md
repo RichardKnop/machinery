@@ -991,7 +991,9 @@ for _, result := range results {
 
 Machinery now supports scheduling periodic tasks and workflows. See examples below.
 
-Schedules use the standard [cron format](https://pkg.go.dev/github.com/robfig/cron/v3#hdr-CRON_Expression_Format), with minutes as the first field.
+Schedules use the standard [cron format](https://pkg.go.dev/github.com/robfig/cron/v3#hdr-CRON_Expression_Format), with minutes as the first field. You can add a field for seconds before it, for example `*/10 * * * * *` runs every 10 seconds.
+
+If several servers register the same periodic task, their clocks have to be synchronised, and differ by much less than the time between two runs.
 
 #### Periodic Tasks
 

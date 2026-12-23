@@ -39,6 +39,10 @@ func (e *Lock) LockWithRetries(key string, value int64) error {
 		}
 
 		time.Sleep(e.interval)
+		// The lock would have expired already. Its holder is done, so do not take it again.
+		if time.Now().UnixNano() > value {
+			break
+		}
 	}
 	return ErrEagerLockFailed
 }

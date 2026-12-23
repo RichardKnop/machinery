@@ -333,116 +333,74 @@ func (server *Server) GetRegisteredTaskNames() []string {
 	return taskNames
 }
 
-// RegisterPeriodicTask register a periodic task which will be triggered periodically
-func (server *Server) RegisterPeriodicTask(spec, name string, signature *tasks.Signature) error {
-	//check spec
-	schedule, err := cron.ParseStandard(spec)
+// scheduleParser parses the standard cron format with an optional field for seconds at the start
+var scheduleParser = cron.NewParser(
+	cron.SecondOptional | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor,
+)
+
+// registerPeriodic calls send at the times of the schedule, if this server gets the lock
+func (server *Server) registerPeriodic(spec, name string, send func() error) error {
+	schedule, err := scheduleParser.Parse(spec)
 	if err != nil {
 		return err
 	}
 
-	f := func() {
-		//get lock
+	server.scheduler.Schedule(schedule, cron.FuncJob(func() {
 		err := server.lock.LockWithRetries(utils.GetLockName(name, spec), schedule.Next(time.Now()).UnixNano()-1)
 		if err != nil {
 			return
 		}
-
-		//send task
-		_, err = server.SendTask(tasks.CopySignature(signature))
-		if err != nil {
+		if err := send(); err != nil {
 			log.Error("Failed to send periodic task", "name", name, "error", err)
 		}
-	}
+	}))
+	return nil
+}
 
-	_, err = server.scheduler.AddFunc(spec, f)
-	return err
+// RegisterPeriodicTask register a periodic task which will be triggered periodically
+func (server *Server) RegisterPeriodicTask(spec, name string, signature *tasks.Signature) error {
+	return server.registerPeriodic(spec, name, func() error {
+		_, err := server.SendTask(tasks.CopySignature(signature))
+		return err
+	})
 }
 
 // RegisterPeriodicChain register a periodic chain which will be triggered periodically
 func (server *Server) RegisterPeriodicChain(spec, name string, signatures ...*tasks.Signature) error {
-	//check spec
-	schedule, err := cron.ParseStandard(spec)
-	if err != nil {
-		return err
-	}
-
-	f := func() {
-		// new chain
-		chain, _ := tasks.NewChain(tasks.CopySignatures(signatures...)...)
-
-		//get lock
-		err := server.lock.LockWithRetries(utils.GetLockName(name, spec), schedule.Next(time.Now()).UnixNano()-1)
+	return server.registerPeriodic(spec, name, func() error {
+		chain, err := tasks.NewChain(tasks.CopySignatures(signatures...)...)
 		if err != nil {
-			return
+			return err
 		}
-
-		//send task
 		_, err = server.SendChain(chain)
-		if err != nil {
-			log.Error("Failed to send periodic task", "name", name, "error", err)
-		}
-	}
-
-	_, err = server.scheduler.AddFunc(spec, f)
-	return err
+		return err
+	})
 }
 
 // RegisterPeriodicGroup register a periodic group which will be triggered periodically
 func (server *Server) RegisterPeriodicGroup(spec, name string, sendConcurrency int, signatures ...*tasks.Signature) error {
-	//check spec
-	schedule, err := cron.ParseStandard(spec)
-	if err != nil {
-		return err
-	}
-
-	f := func() {
-		// new group
-		group, _ := tasks.NewGroup(tasks.CopySignatures(signatures...)...)
-
-		//get lock
-		err := server.lock.LockWithRetries(utils.GetLockName(name, spec), schedule.Next(time.Now()).UnixNano()-1)
+	return server.registerPeriodic(spec, name, func() error {
+		group, err := tasks.NewGroup(tasks.CopySignatures(signatures...)...)
 		if err != nil {
-			return
+			return err
 		}
-
-		//send task
 		_, err = server.SendGroup(group, sendConcurrency)
-		if err != nil {
-			log.Error("Failed to send periodic task", "name", name, "error", err)
-		}
-	}
-
-	_, err = server.scheduler.AddFunc(spec, f)
-	return err
+		return err
+	})
 }
 
 // RegisterPeriodicChord register a periodic chord which will be triggered periodically
 func (server *Server) RegisterPeriodicChord(spec, name string, sendConcurrency int, callback *tasks.Signature, signatures ...*tasks.Signature) error {
-	//check spec
-	schedule, err := cron.ParseStandard(spec)
-	if err != nil {
-		return err
-	}
-
-	f := func() {
-		// new chord
-		group, _ := tasks.NewGroup(tasks.CopySignatures(signatures...)...)
-		chord, _ := tasks.NewChord(group, tasks.CopySignature(callback))
-
-		//get lock
-		err := server.lock.LockWithRetries(utils.GetLockName(name, spec), schedule.Next(time.Now()).UnixNano()-1)
+	return server.registerPeriodic(spec, name, func() error {
+		group, err := tasks.NewGroup(tasks.CopySignatures(signatures...)...)
 		if err != nil {
-			return
+			return err
 		}
-
-		//send task
+		chord, err := tasks.NewChord(group, tasks.CopySignature(callback))
+		if err != nil {
+			return err
+		}
 		_, err = server.SendChord(chord, sendConcurrency)
-		if err != nil {
-			log.Error("Failed to send periodic task", "name", name, "error", err)
-		}
-	}
-
-	_, err = server.scheduler.AddFunc(spec, f)
-	return err
+		return err
+	})
 }

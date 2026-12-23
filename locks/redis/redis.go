@@ -3,7 +3,6 @@ package redis
 import (
 	"context"
 	"errors"
-	"strconv"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -59,6 +58,10 @@ func (r Lock) LockWithRetries(key string, unixTsToExpireNs int64) error {
 	for i := 0; i <= r.retries; i++ {
 		if i > 0 {
 			time.Sleep(r.interval)
+			// The lock would have expired already. Its holder is done, so do not take it again.
+			if time.Now().UnixNano() > unixTsToExpireNs {
+				break
+			}
 		}
 
 		err := r.Lock(key, unixTsToExpireNs)
@@ -80,39 +83,37 @@ func (r Lock) Lock(key string, unixTsToExpireNs int64) error {
 		return err
 	}
 
-	if !success {
-		v, err := r.rclient.Get(ctx, key).Result()
-		if err != nil {
-			return err
-		}
-		timeout, err := strconv.Atoi(v)
-		if err != nil {
-			return err
-		}
+	if success {
+		return nil
+	}
 
-		if timeout != 0 && now > int64(timeout) {
-			newTimeout, err := r.rclient.GetSet(ctx, key, unixTsToExpireNs).Result()
-			if err != nil {
-				return err
-			}
-
-			curTimeout, err := strconv.Atoi(newTimeout)
-			if err != nil {
-				return err
-			}
-
-			if now > int64(curTimeout) {
-				// success to acquire lock with get set
-				// set the expiration of redis key
-				r.rclient.Expire(ctx, key, expiration)
-				return nil
-			}
-
-			return ErrRedisLockFailed
-		}
-
+	// The previous lock can expire at any point here, so a missing value means that it is not held
+	timeout, err := parseTimeout(r.rclient.Get(ctx, key))
+	if err != nil {
+		return err
+	}
+	if now <= timeout {
 		return ErrRedisLockFailed
 	}
 
+	// Only the first one replacing the previous lock gets it
+	timeout, err = parseTimeout(r.rclient.GetSet(ctx, key, unixTsToExpireNs))
+	if err != nil {
+		return err
+	}
+	// Needed even without getting the lock, as GETSET removes the expiration set by its holder
+	r.rclient.PExpire(ctx, key, expiration)
+	if now <= timeout {
+		return ErrRedisLockFailed
+	}
 	return nil
+}
+
+// parseTimeout returns when a lock expires, or 0 if there is none
+func parseTimeout(cmd *redis.StringCmd) (int64, error) {
+	timeout, err := cmd.Int64()
+	if errors.Is(err, redis.Nil) {
+		return 0, nil
+	}
+	return timeout, err
 }
