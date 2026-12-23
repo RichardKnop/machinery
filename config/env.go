@@ -1,10 +1,15 @@
 package config
 
 import (
+	"os"
+
 	"github.com/kelseyhightower/envconfig"
 
 	"github.com/RichardKnop/machinery/v2/log"
 )
+
+// oldSeparatorVariable is a misspelled name, which still works
+const oldSeparatorVariable = "MULTIPLE_BROKEN_SEPARATOR"
 
 // NewFromEnvironment creates a config object from environment variables
 func NewFromEnvironment() (*Config, error) {
@@ -26,6 +31,13 @@ func fromEnvironment() (*Config, error) {
 	}
 	if err := envconfig.Process("", loadedCnf); err != nil {
 		return nil, err
+	}
+
+	if cnf.MultipleBrokerSeparator == "" {
+		if separator := os.Getenv(oldSeparatorVariable); separator != "" {
+			log.Warn("This environment variable is deprecated, use MULTIPLE_BROKER_SEPARATOR", "name", oldSeparatorVariable)
+			cnf.MultipleBrokerSeparator = separator
+		}
 	}
 
 	if loadedCnf.AMQP == nil {
