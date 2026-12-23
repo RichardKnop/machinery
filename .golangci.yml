@@ -27,10 +27,6 @@ linters:
         - -QF1008 # embedded fields in selectors
   exclusions:
     rules:
-      # Migrating to v2 of this module needs larger changes
-      - linters: [staticcheck]
-        text: 'SA1019: .*go.mongodb.org/mongo-driver'
-        text: 'SA1019: .*cloud.google.com/go/pubsub'
       - linters: [errcheck]
         path: (_test\.go|testenv/)
 
