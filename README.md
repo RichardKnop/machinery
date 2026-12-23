@@ -21,6 +21,7 @@ Machinery is an asynchronous task queue/job queue based on distributed message p
   * [AMQP Settings](#amqp-settings)
   * [Redis Settings](#redis-settings)
 * [Custom Logger](#custom-logger)
+* [Tracing](#tracing)
 * [Server](#server)
 * [Workers](#workers)
 * [Tasks](#tasks)
@@ -43,6 +44,9 @@ Machinery is an asynchronous task queue/job queue based on distributed message p
   * [Periodic Chains](#periodic-chains)
   * [Periodic Chords](#periodic-chords)
 * [Upgrading](#upgrading)
+  * [From v2.4.0](#from-v240)
+  * [From v2.3.0](#from-v230)
+  * [From v2.2.0](#from-v220)
   * [From v2.1.0](#from-v210)
   * [From v2.0.16 or older](#from-v2016-or-older)
 * [Development](#development)
@@ -345,6 +349,22 @@ Other logging libraries can be used with a `slog` handler, for example [`zapslog
 
 Loggers set with `log.Set`, `log.SetError` and similar functions still work and get attributes as text, but these functions are deprecated, as are `log.INFO`, `log.ERROR` and the other loggers of each level.
 
+### Tracing
+
+Machinery creates [OpenTelemetry](https://opentelemetry.io/docs/languages/go/) spans for sending and running tasks. It uses the global tracer provider and propagator, so set them in all applications sending or running tasks. Without them, there are no traces:
+
+```go
+otel.SetTracerProvider(tracerProvider) // exports spans, see the OpenTelemetry documentation
+otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
+  propagation.TraceContext{},
+  propagation.Baggage{},
+))
+```
+
+Use `SendTaskWithContext`, `SendChainWithContext`, `SendGroupWithContext` or `SendChordWithContext` to continue the trace of a context. All tasks of a workflow, their retries and callbacks are part of the same trace. Tasks with a `context.Context` as the first argument can create spans and read baggage using it.
+
+The trace is sent in the `Headers` of tasks.
+
 ### Server
 
 A Machinery library must be instantiated before use. The way this is done is by creating a `Server` instance. `Server` is a base object which stores Machinery configuration and registered tasks. E.g.:
@@ -419,7 +439,7 @@ func Multiply(args ...int64) (int64, error) {
   return sum, nil
 }
 
-// You can use context.Context as first argument to tasks, useful for open tracing
+// You can use context.Context as first argument to tasks, for example to create spans, see Tracing
 func TaskWithContext(ctx context.Context, arg string) error {
   // ... use ctx ...
   return nil
@@ -1164,13 +1184,20 @@ if err != nil {
 
 ### Upgrading
 
+#### From v2.4.0
+
+* Traces use OpenTelemetry instead of OpenTracing, which is archived. If you use tracing, set the tracer provider and propagator of OpenTelemetry, see [Tracing](#tracing). A global tracer of OpenTracing is not used any more. If your own code still uses OpenTracing, the [bridge](https://pkg.go.dev/go.opentelemetry.io/otel/bridge/opentracing) of OpenTelemetry connects both.
+* Upgrade applications sending and running tasks together to keep their traces connected. Tasks themselves are compatible.
+
 #### From v2.3.0
+
+Read the section above too.
 
 * If you restrict Redis commands using ACLs, allow workers to use `EVAL` and `EVALSHA`. They are needed for delayed tasks and retries.
 
 #### From v2.2.0
 
-Read the section above too.
+Read the sections above too.
 
 * With Pub/Sub, upgrade workers before applications sending delayed tasks. Older workers ignore the `ETA` and would run them straight away. See [Delayed Tasks](#delayed-tasks) for limits.
 * Pub/Sub workers now respect their concurrency. Increase it if they relied on running more tasks.

@@ -2,6 +2,8 @@ package tasks
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/RichardKnop/machinery/v2/internal/utils"
@@ -19,14 +21,25 @@ type Arg struct {
 // Headers represents the headers which should be used to direct the task
 type Headers map[string]interface{}
 
-// Set on Headers implements opentracing.TextMapWriter for trace propagation
+// Get returns the value of a header, or an empty string if it is not a string. Together with Set and
+// Keys, it implements propagation.TextMapCarrier of OpenTelemetry, to continue traces in workers.
+func (h Headers) Get(key string) string {
+	value, _ := h[key].(string)
+	return value
+}
+
+// Keys returns the names of all headers
+func (h Headers) Keys() []string {
+	return slices.Collect(maps.Keys(h))
+}
+
+// Set changes a header
 func (h Headers) Set(key, val string) {
 	h[key] = val
 }
 
-// ForeachKey on Headers implements opentracing.TextMapReader for trace propagation.
-// It is essentially the same as the opentracing.TextMapReader implementation except
-// for the added casting from interface{} to string.
+// ForeachKey calls handler for each header which is a string. Machinery does not use it any more, it
+// implements opentracing.TextMapReader.
 func (h Headers) ForeachKey(handler func(key, val string) error) error {
 	for k, v := range h {
 		// Skip any non string values
