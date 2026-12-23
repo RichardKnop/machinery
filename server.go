@@ -12,10 +12,10 @@ import (
 
 	"github.com/RichardKnop/machinery/v2/backends/result"
 	"github.com/RichardKnop/machinery/v2/config"
+	"github.com/RichardKnop/machinery/v2/internal/tracing"
+	"github.com/RichardKnop/machinery/v2/internal/utils"
 	"github.com/RichardKnop/machinery/v2/log"
 	"github.com/RichardKnop/machinery/v2/tasks"
-	"github.com/RichardKnop/machinery/v2/tracing"
-	"github.com/RichardKnop/machinery/v2/utils"
 
 	backendsiface "github.com/RichardKnop/machinery/v2/backends/iface"
 	brokersiface "github.com/RichardKnop/machinery/v2/brokers/iface"
