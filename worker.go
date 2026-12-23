@@ -205,10 +205,10 @@ func (worker *Worker) Process(signature *tasks.Signature) (err error) {
 	// Call the task
 	results, err := task.Call()
 	if err != nil {
-		// If a tasks.ErrRetryTaskLater was returned from the task,
+		// If the error is retriable, for example tasks.ErrRetryTaskLater,
 		// retry the task after specified duration
-		retriableErr, ok := interface{}(err).(tasks.ErrRetryTaskLater)
-		if ok {
+		var retriableErr tasks.Retriable
+		if errors.As(err, &retriableErr) {
 			// There is no limit if RetryCount was never set
 			if signature.RetryCount == noRetriesLeft {
 				tracing.Fail(span, err)

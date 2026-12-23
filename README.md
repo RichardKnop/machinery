@@ -677,6 +677,14 @@ Alternatively, you can return `tasks.ErrRetryTaskLater` from your task and speci
 return tasks.NewErrRetryTaskLater("some error", 4 * time.Hour)
 ```
 
+Your own error types can do the same by implementing `tasks.Retriable`. They can also be wrapped:
+
+```go
+func (e *RateLimitError) RetryIn() time.Duration {
+  return e.wait
+}
+```
+
 If `RetryCount` is set, it limits these retries too. Otherwise the task is retried each time it returns this error.
 
 #### Get Pending Tasks
