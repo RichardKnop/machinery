@@ -161,6 +161,11 @@ type RedisConfig struct {
 	// Default: 0, tasks are lost if a worker crashes
 	WorkerLease int `yaml:"worker_lease" envconfig:"REDIS_WORKER_LEASE"`
 
+	// MaxRecoveries is how often a task is run again after its worker has crashed, if WorkerLease is
+	// set. After that it fails, as it may be the reason. There is no limit if it is negative.
+	// Default: 3
+	MaxRecoveries int `yaml:"max_recoveries" envconfig:"REDIS_MAX_RECOVERIES"`
+
 	// ClientName specifies the redis client name to be set when connecting to the Redis server
 	ClientName string `yaml:"client_name" envconfig:"REDIS_CLIENT_NAME"`
 
