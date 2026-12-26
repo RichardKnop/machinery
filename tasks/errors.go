@@ -10,6 +10,9 @@ import (
 // their connection too often while running it. See MaxRecoveries of config.RedisConfig.
 var ErrTooManyRecoveries = errors.New("Workers running the task crashed or lost their connection too often")
 
+// ErrCancelled is returned when getting the result of a task which was cancelled
+var ErrCancelled = errors.New("Task was cancelled")
+
 // ErrRetryTaskLater makes a worker retry the task returning it. Other errors can implement Retriable.
 type ErrRetryTaskLater struct {
 	msg     string

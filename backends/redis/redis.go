@@ -3,6 +3,7 @@ package redis
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -217,6 +218,66 @@ func (b *Backend) SetStateFailure(signature *tasks.Signature, err string) error 
 	defer conn.Close()
 
 	taskState := tasks.NewFailureTaskState(signature, err)
+	b.mergeNewTaskState(conn, taskState)
+	return b.updateState(conn, taskState)
+}
+
+// CancelTask saves that a task is cancelled, see iface.TaskCanceller
+func (b *Backend) CancelTask(taskUUID string, expiresIn time.Duration) error {
+	conn := b.open()
+	defer conn.Close()
+
+	if _, err := conn.Do("SET", cancelledKey(taskUUID), 1, "PX", expiresIn.Milliseconds()); err != nil {
+		return err
+	}
+
+	stored, err := redis.Bytes(conn.Do("GET", taskUUID))
+	if errors.Is(err, redis.ErrNil) {
+		return nil // sent later, or the state has expired
+	}
+	if err != nil {
+		return err
+	}
+	revoked, err := revoke(stored)
+	if err != nil || revoked == nil {
+		return err
+	}
+	_, err = redis.NewScript(1, replaceScript).Do(conn, taskUUID, stored, revoked, int64(b.getExpiration().Seconds()))
+	return err
+}
+
+// CancelledTasks returns those of the given tasks which are cancelled
+func (b *Backend) CancelledTasks(taskUUIDs ...string) ([]string, error) {
+	if len(taskUUIDs) == 0 {
+		return nil, nil
+	}
+
+	conn := b.open()
+	defer conn.Close()
+
+	keys := make([]any, len(taskUUIDs))
+	for i, uuid := range taskUUIDs {
+		keys[i] = cancelledKey(uuid)
+	}
+	values, err := redis.Values(conn.Do("MGET", keys...))
+	if err != nil {
+		return nil, err
+	}
+	var cancelled []string
+	for i, value := range values {
+		if value != nil {
+			cancelled = append(cancelled, taskUUIDs[i])
+		}
+	}
+	return cancelled, nil
+}
+
+// SetStateRevoked updates task state to REVOKED
+func (b *Backend) SetStateRevoked(signature *tasks.Signature) error {
+	conn := b.open()
+	defer conn.Close()
+
+	taskState := tasks.NewRevokedTaskState(signature)
 	b.mergeNewTaskState(conn, taskState)
 	return b.updateState(conn, taskState)
 }

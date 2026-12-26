@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/go-redsync/redsync/v4"
@@ -199,6 +200,61 @@ func (b *BackendGR) SetStateSuccess(signature *tasks.Signature, results []*tasks
 // SetStateFailure updates task state to FAILURE
 func (b *BackendGR) SetStateFailure(signature *tasks.Signature, err string) error {
 	taskState := tasks.NewFailureTaskState(signature, err)
+	b.mergeNewTaskState(taskState)
+	return b.updateState(taskState)
+}
+
+// CancelTask saves that a task is cancelled, see iface.TaskCanceller
+func (b *BackendGR) CancelTask(taskUUID string, expiresIn time.Duration) error {
+	ctx := context.Background()
+	if err := b.rclient.Set(ctx, cancelledKey(taskUUID), 1, expiresIn).Err(); err != nil {
+		return err
+	}
+
+	stored, err := b.rclient.Get(ctx, taskUUID).Bytes()
+	if errors.Is(err, redis.Nil) {
+		return nil // sent later, or the state has expired
+	}
+	if err != nil {
+		return err
+	}
+	revoked, err := revoke(stored)
+	if err != nil || revoked == nil {
+		return err
+	}
+	return redis.NewScript(replaceScript).Run(ctx, b.rclient, []string{taskUUID}, stored, revoked, int64(b.getExpiration().Seconds())).Err()
+}
+
+// CancelledTasks returns those of the given tasks which are cancelled
+func (b *BackendGR) CancelledTasks(taskUUIDs ...string) ([]string, error) {
+	if len(taskUUIDs) == 0 {
+		return nil, nil
+	}
+
+	ctx := context.Background()
+	exists := make([]*redis.IntCmd, len(taskUUIDs))
+	// to avoid CROSSSLOT error, use pipeline
+	_, err := b.rclient.Pipelined(ctx, func(pipeliner redis.Pipeliner) error {
+		for i, uuid := range taskUUIDs {
+			exists[i] = pipeliner.Exists(ctx, cancelledKey(uuid))
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	var cancelled []string
+	for i, cmd := range exists {
+		if cmd.Val() > 0 {
+			cancelled = append(cancelled, taskUUIDs[i])
+		}
+	}
+	return cancelled, nil
+}
+
+// SetStateRevoked updates task state to REVOKED
+func (b *BackendGR) SetStateRevoked(signature *tasks.Signature) error {
+	taskState := tasks.NewRevokedTaskState(signature)
 	b.mergeNewTaskState(taskState)
 	return b.updateState(taskState)
 }
