@@ -47,6 +47,14 @@ func TestTasksAreKeptDuringBackendOutages(t *testing.T) {
 		"amqp":     amqpbroker.New,
 		"redigo":   func(cnf *config.Config) brokersiface.Broker { return redisbroker.New(cnf, redisAddr, "", "", "", 0) },
 		"go-redis": func(cnf *config.Config) brokersiface.Broker { return redisbroker.NewGR(cnf, []string{redisAddr}, 0) },
+		"redigo, lease": func(cnf *config.Config) brokersiface.Broker {
+			cnf.Redis.WorkerLease = 1
+			return redisbroker.New(cnf, redisAddr, "", "", "", 0)
+		},
+		"go-redis, lease": func(cnf *config.Config) brokersiface.Broker {
+			cnf.Redis.WorkerLease = 1
+			return redisbroker.NewGR(cnf, []string{redisAddr}, 0)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

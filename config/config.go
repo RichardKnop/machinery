@@ -155,6 +155,12 @@ type RedisConfig struct {
 	DelayedTasksPollPeriod int    `yaml:"delayed_tasks_poll_period" envconfig:"REDIS_DELAYED_TASKS_POLL_PERIOD"`
 	DelayedTasksKey        string `yaml:"delayed_tasks_key" envconfig:"REDIS_DELAYED_TASKS_KEY"`
 
+	// WorkerLease keeps tasks in Redis while they are running, and is the time in seconds after which
+	// tasks of a worker which has crashed are returned to the queue. Workers renew their lease, so
+	// tasks can run for longer. It needs Redis 6.2, and tasks can run more than once.
+	// Default: 0, tasks are lost if a worker crashes
+	WorkerLease int `yaml:"worker_lease" envconfig:"REDIS_WORKER_LEASE"`
+
 	// ClientName specifies the redis client name to be set when connecting to the Redis server
 	ClientName string `yaml:"client_name" envconfig:"REDIS_CLIENT_NAME"`
 

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -28,10 +29,19 @@ func TestRedisWorkerRestart(t *testing.T) {
 	brokers := map[string]func(cnf *config.Config) brokersiface.Broker{
 		"redigo":   func(cnf *config.Config) brokersiface.Broker { return redisbroker.New(cnf, addr, "", "", "", 0) },
 		"go-redis": func(cnf *config.Config) brokersiface.Broker { return redisbroker.NewGR(cnf, []string{addr}, 0) },
+		"redigo, lease": func(cnf *config.Config) brokersiface.Broker {
+			cnf.Redis.WorkerLease = 1
+			return redisbroker.New(cnf, addr, "", "", "", 0)
+		},
+		"go-redis, lease": func(cnf *config.Config) brokersiface.Broker {
+			cnf.Redis.WorkerLease = 1
+			return redisbroker.NewGR(cnf, []string{addr}, 0)
+		},
 	}
 	for name, newBroker := range brokers {
 		for _, tc := range []struct{ workers, concurrency int }{{1, 1}, {1, 4}, {2, 1}} {
 			t.Run(fmt.Sprintf("%s, %d workers, concurrency %d", name, tc.workers, tc.concurrency), func(t *testing.T) {
+				t.Parallel()
 				testRedisWorkerRestart(t, newBroker, tc.workers, tc.concurrency)
 			})
 		}
@@ -45,7 +55,7 @@ func testRedisWorkerRestart(t *testing.T, newBroker func(cnf *config.Config) bro
 	client := redis.NewClient(&redis.Options{Addr: testenv.Redis(t)})
 	defer client.Close()
 
-	id := fmt.Sprintf("restart_%d", time.Now().UnixNano())
+	id := "restart_" + uuid.NewString()
 	cnf := &config.Config{
 		DefaultQueue:  id,
 		NoUnixSignals: true,
