@@ -1210,6 +1210,8 @@ if err != nil {
 #### From v2.5
 
 * AMQP and Redis workers return a task to its queue if its state cannot be saved before running it, or if it cannot be sent again to retry it. Before, the task was lost. See [Unavailable Result Backend](#unavailable-result-backend).
+* The handler set by `SetPreTaskHandler` of a server is now also called for tasks of groups and chords. Before, it was only called for single tasks, the first task of chains, and callbacks.
+* `SendGroup` and `SendChord` do not send any tasks if saving their state `PENDING` fails.
 
 #### From v2.4.0
 
