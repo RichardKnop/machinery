@@ -1,7 +1,10 @@
 package redis
 
 import (
+	"encoding/json"
 	"errors"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -28,11 +31,6 @@ const (
 local time = redis.call('TIME')
 local now = time[1] * 1000 + math.floor(time[2] / 1000)`
 
-	// returnAllScript returns all tasks of a worker to the front of the queue, in the same order
-	returnAllScript = `
-local count = 0
-while redis.call('LMOVE', KEYS[2], KEYS[3], 'RIGHT', 'LEFT') do count = count + 1 end`
-
 	renewScript = nowScript + `
 return redis.call('ZADD', KEYS[1], now + ARGV[2], ARGV[1])`
 
@@ -41,16 +39,29 @@ return redis.call('ZADD', KEYS[1], now + ARGV[2], ARGV[1])`
 if not redis.call('SET', KEYS[2], 1, 'NX', 'PX', ARGV[1]) then return {} end
 return redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', now)`
 
-	// recoverScript returns the tasks of a worker, unless its lease was renewed. The worker is
-	// forgotten later, as a task it was still waiting for can be moved to its list after this.
+	// recoverScript returns one task of a worker to the front of the queue, replacing its message.
+	// The result is -1 if the lease was renewed. The task is added first, as Redis does not undo
+	// changes if a command fails.
 	recoverScript = nowScript + `
-local expires = tonumber(redis.call('ZSCORE', KEYS[1], ARGV[1]) or now + 1)
-if expires > now then return 0 end` + returnAllScript + `
-if expires + ARGV[2] < now then redis.call('ZREM', KEYS[1], ARGV[1]) end
-return count`
+local expires = redis.call('ZSCORE', KEYS[1], ARGV[1])
+if not expires or tonumber(expires) > now then return -1 end
+if not redis.call('LPOS', KEYS[2], ARGV[2]) then return 0 end
+redis.call('LPUSH', KEYS[3], ARGV[3])
+redis.call('LREM', KEYS[2], -1, ARGV[2])
+return 1`
 
-	// closeScript returns the tasks of a worker which has stopped, and ends its lease
-	closeScript = nowScript + returnAllScript + `
+	// forgetScript removes a worker some time after its lease has expired, as a task it was still
+	// waiting for can be moved to its list until then
+	forgetScript = nowScript + `
+local expires = redis.call('ZSCORE', KEYS[1], ARGV[1])
+if not expires or expires + ARGV[2] > now or redis.call('EXISTS', KEYS[2]) == 1 then return 0 end
+return redis.call('ZREM', KEYS[1], ARGV[1])`
+
+	// closeScript returns the tasks of a worker which has stopped to the front of the queue, in the
+	// same order, and ends its lease
+	closeScript = nowScript + `
+local count = 0
+while redis.call('LMOVE', KEYS[2], KEYS[3], 'RIGHT', 'LEFT') do count = count + 1 end
 redis.call('ZADD', KEYS[1], now, ARGV[1])
 return count`
 
@@ -58,8 +69,9 @@ return count`
 
 	// returnScript returns a task to the queue using LPUSH or RPUSH, if the worker still has it
 	returnScript = `
-if redis.call('LREM', KEYS[1], 1, ARGV[1]) == 0 then return 0 end
+if not redis.call('LPOS', KEYS[1], ARGV[1]) then return 0 end
 redis.call(ARGV[2], KEYS[2], ARGV[1])
+redis.call('LREM', KEYS[1], 1, ARGV[1])
 return 1`
 
 	// forgetPeriod is how long a worker is kept after its lease has expired. It has to be longer
@@ -228,15 +240,60 @@ func (l *workerLease) recoverTasks() error {
 	}
 	for _, id := range ids {
 		processing := leaseKeyPrefix(l.queue) + ":processing:" + id
-		count, err := l.eval(recoverScript, []string{l.workers, processing, l.queue}, id, forgetPeriod.Milliseconds())
-		if err != nil {
-			return err
-		}
+		count, err := l.recoverWorker(id, processing)
 		if count > 0 {
 			log.Warn("Requeued tasks of a worker which has crashed or lost its connection", "queue", l.queue, "count", count)
 		}
+		if err != nil {
+			return err
+		}
+		if _, err := l.eval(forgetScript, []string{l.workers, processing}, id, forgetPeriod.Milliseconds()); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+// recoverWorker returns tasks of a worker to the front of the queue in the same order, and their number
+func (l *workerLease) recoverWorker(id, processing string) (int, error) {
+	received, err := l.strings("LRANGE", processing, 0, -1)
+	if err != nil {
+		return 0, err
+	}
+
+	count := 0
+	for _, task := range slices.Backward(received) {
+		result, err := l.eval(recoverScript, []string{l.workers, processing, l.queue}, id, task, countRecovery(task))
+		if err != nil {
+			return count, err
+		}
+		if result < 0 {
+			return count, nil // the worker is running after all
+		}
+		count += int(result)
+	}
+	return count, nil
+}
+
+// countRecovery increases the Recoveries of a task. Everything else is kept, including fields which
+// only newer versions know.
+func countRecovery(task string) string {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(task), &fields); err != nil || fields == nil {
+		return task // workers report it
+	}
+	recoveries := 0
+	if value, ok := fields["Recoveries"]; ok {
+		if err := json.Unmarshal(value, &recoveries); err != nil {
+			return task
+		}
+	}
+	fields["Recoveries"] = json.RawMessage(strconv.Itoa(recoveries + 1))
+	counted, err := json.Marshal(fields)
+	if err != nil {
+		return task
+	}
+	return string(counted)
 }
 
 // requeueUnknown returns tasks to the queue which are in the processing list, but which the worker

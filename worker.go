@@ -29,6 +29,9 @@ const maxRetryTimeout = 365 * 24 * 60 * 60
 // as tasks without a RetryCount can be retried without a limit by returning ErrRetryTaskLater.
 const noRetriesLeft = -1
 
+// defaultMaxRecoveries is used if the configuration does not have MaxRecoveries
+const defaultMaxRecoveries = 3
+
 // Worker represents a single worker process
 type Worker struct {
 	server            *Server
@@ -173,6 +176,15 @@ func (worker *Worker) Process(signature *tasks.Signature) (err error) {
 		span.End()
 	}()
 
+	if worker.recoveredTooOften(signature) {
+		tracing.Fail(span, tasks.ErrTooManyRecoveries)
+		err := worker.taskFailed(ctx, signature, tasks.ErrTooManyRecoveries)
+		if err != nil && !errors.Is(err, errs.ErrStopTaskDeletion) {
+			return errs.NewErrRequeueTask(err) // it was not run, so this can be repeated
+		}
+		return err
+	}
+
 	// Prepare task for processing
 	task, err := tasks.NewWithSignature(taskFunc, signature)
 	// if this failed, it means the task is malformed, probably has invalid
@@ -205,6 +217,8 @@ func (worker *Worker) Process(signature *tasks.Signature) (err error) {
 	// Call the task
 	results, err := task.Call()
 	if err != nil {
+		signature.Recoveries = 0 // it did not crash the worker, so retries start again
+
 		// If the error is retriable, for example tasks.ErrRetryTaskLater,
 		// retry the task after specified duration
 		var retriableErr tasks.Retriable
@@ -230,6 +244,15 @@ func (worker *Worker) Process(signature *tasks.Signature) (err error) {
 	}
 
 	return worker.taskSucceeded(ctx, signature, results)
+}
+
+// recoveredTooOften returns whether a task must not run again, as it may be crashing its workers
+func (worker *Worker) recoveredTooOften(signature *tasks.Signature) bool {
+	limit := defaultMaxRecoveries
+	if cnf := worker.server.GetConfig().Redis; cnf != nil && cnf.MaxRecoveries != 0 {
+		limit = cnf.MaxRecoveries
+	}
+	return limit >= 0 && signature.Recoveries > limit
 }
 
 // retryTask decrements RetryCount counter and republishes the task to the queue

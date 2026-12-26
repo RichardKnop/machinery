@@ -1,9 +1,14 @@
 package tasks
 
 import (
+	"errors"
 	"fmt"
 	"time"
 )
+
+// ErrTooManyRecoveries is the error of a task which is not run again, as its workers have crashed or lost
+// their connection too often while running it. See MaxRecoveries of config.RedisConfig.
+var ErrTooManyRecoveries = errors.New("Workers running the task crashed or lost their connection too often")
 
 // ErrRetryTaskLater makes a worker retry the task returning it. Other errors can implement Retriable.
 type ErrRetryTaskLater struct {

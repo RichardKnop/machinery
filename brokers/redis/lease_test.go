@@ -137,3 +137,19 @@ func TestLeaseReceiveAfterExpiry(t *testing.T) {
 	_, err = lease.receive(move)
 	assert.NoError(t, err)
 }
+
+func TestCountRecovery(t *testing.T) {
+	t.Parallel()
+
+	for task, expected := range map[string]string{
+		`{"Name":"task"}`:                `{"Name":"task","Recoveries":1}`,
+		`{"Name":"task","Recoveries":2}`: `{"Name":"task","Recoveries":3}`,
+		// Large numbers and unknown fields must not change
+		`{"Args":[{"Value":9223372036854775807}],"New":{"a":[1.50]}}`: `{"Args":[{"Value":9223372036854775807}],"New":{"a":[1.50]},"Recoveries":1}`,
+		`not JSON`:             `not JSON`,
+		`null`:                 `null`,
+		`{"Recoveries":"one"}`: `{"Recoveries":"one"}`,
+	} {
+		assert.Equal(t, expected, countRecovery(task))
+	}
+}

@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -26,7 +27,7 @@ import (
 	eagerlock "github.com/RichardKnop/machinery/v2/locks/eager"
 )
 
-// These are set for the process started by TestRedisWorkerCrash
+// These are set for the process started by TestRedisWorkerCrash and TestRedisMaxRecoveries
 const (
 	crashDriverEnv = "MACHINERY_TEST_CRASH_DRIVER"
 	crashAddrEnv   = "MACHINERY_TEST_CRASH_ADDR"
@@ -44,6 +45,7 @@ func leaseServer(driver, addr, queue string) *machinery.Server {
 		Redis: &config.RedisConfig{
 			DelayedTasksKey: queue + "_delayed",
 			WorkerLease:     1,
+			MaxRecoveries:   1,
 			ClusterEnabled:  driver == leaseCluster,
 		},
 	}
@@ -114,15 +116,41 @@ func sendLeaseTasks(t *testing.T, server *machinery.Server, count int) {
 	}
 }
 
-// TestRedisWorkerCrashProcess is not a test, but the worker which TestRedisWorkerCrash kills
+// startCrashingWorker starts a worker in another process. It runs TestRedisWorkerCrashProcess.
+func startCrashingWorker(t *testing.T, driver, addr, queue string) *exec.Cmd {
+	t.Helper()
+
+	worker := exec.Command(os.Args[0], "-test.run=^TestRedisWorkerCrashProcess$")
+	worker.Env = append(os.Environ(), crashDriverEnv+"="+driver, crashAddrEnv+"="+addr, crashQueueEnv+"="+queue)
+	require.NoError(t, worker.Start())
+	t.Cleanup(func() { _ = worker.Process.Kill() })
+	return worker
+}
+
+// TestRedisWorkerCrashProcess is not a test, but a worker for tests of crashes
 func TestRedisWorkerCrashProcess(t *testing.T) {
 	driver := os.Getenv(crashDriverEnv)
 	if driver == "" {
-		t.Skip("Only used by TestRedisWorkerCrash")
+		t.Skip("Only used by other tests")
 	}
 
-	server := leaseServer(driver, os.Getenv(crashAddrEnv), os.Getenv(crashQueueEnv))
-	require.NoError(t, server.RegisterTask("task", func(int64) error { select {} }))
+	addr, queue := os.Getenv(crashAddrEnv), os.Getenv(crashQueueEnv)
+	client := redis.NewClient(&redis.Options{Addr: addr})
+	defer client.Close()
+	server := leaseServer(driver, addr, queue)
+	require.NoError(t, server.RegisterTasks(map[string]any{
+		"task": func(int64) error { select {} },
+		"crash": func() error {
+			if err := client.Incr(context.Background(), queue+"_runs").Err(); err != nil {
+				return err
+			}
+			os.Exit(1)
+			return nil
+		},
+		"failed": func(message string) error {
+			return client.Set(context.Background(), queue+"_error", message, 0).Err()
+		},
+	}))
 	require.NoError(t, server.NewWorker("", 3).Launch())
 }
 
@@ -147,10 +175,7 @@ func TestRedisWorkerCrash(t *testing.T) {
 			}))
 			sendLeaseTasks(t, server, taskCount)
 
-			crashing := exec.Command(os.Args[0], "-test.run=^TestRedisWorkerCrashProcess$")
-			crashing.Env = append(os.Environ(), crashDriverEnv+"="+driver, crashAddrEnv+"="+addr, crashQueueEnv+"="+queue)
-			require.NoError(t, crashing.Start())
-			t.Cleanup(func() { _ = crashing.Process.Kill() })
+			crashing := startCrashingWorker(t, driver, addr, queue)
 			require.Eventually(t, func() bool { return queued() == taskCount-3 }, 20*time.Second, 10*time.Millisecond)
 
 			require.NoError(t, crashing.Process.Kill())
@@ -176,6 +201,43 @@ func TestRedisWorkerCrash(t *testing.T) {
 			ids := runs.get()
 			slices.Sort(ids[:3]) // they were running at the same time
 			assert.Equal(t, []int64{0, 1, 2, 3, 4}, ids)
+		})
+	}
+}
+
+// A task which crashes its workers must not do so forever
+func TestRedisMaxRecoveries(t *testing.T) {
+	for _, driver := range leaseDrivers {
+		t.Run(driver, func(t *testing.T) {
+			t.Parallel()
+
+			addr := leaseAddr(t, driver)
+			queue := "recoveries_" + uuid.NewString()
+			client := redis.NewClient(&redis.Options{Addr: addr})
+			t.Cleanup(func() { client.Close() })
+			_, err := leaseServer(driver, addr, queue).SendTask(&tasks.Signature{
+				Name:    "crash",
+				OnError: []*tasks.Signature{{Name: "failed"}},
+			})
+			require.NoError(t, err)
+
+			// Start the worker again each time, as a supervisor would
+			for range 2 {
+				crashed := make(chan error, 1)
+				worker := startCrashingWorker(t, driver, addr, queue)
+				go func() { crashed <- worker.Wait() }()
+				select {
+				case err := <-crashed:
+					require.Error(t, err)
+				case <-time.After(20 * time.Second):
+					t.Fatal("The task was not run again")
+				}
+			}
+			startCrashingWorker(t, driver, addr, queue)
+			assert.Eventually(t, func() bool {
+				return client.Get(context.Background(), queue+"_error").Val() == tasks.ErrTooManyRecoveries.Error()
+			}, 20*time.Second, 20*time.Millisecond, "The error callback was not run")
+			assert.Equal(t, "2", client.Get(context.Background(), queue+"_runs").Val())
 		})
 	}
 }
@@ -250,6 +312,38 @@ func TestRedisLeaseReplyLost(t *testing.T) {
 			assert.Eventually(t, func() bool { return len(runs.get()) > 0 }, 20*time.Second, 10*time.Millisecond, "The task is lost")
 			time.Sleep(2 * time.Second)
 			assert.Equal(t, []int64{0}, runs.get())
+		})
+	}
+}
+
+// Workers which crashed are only forgotten after a while, and once their tasks were recovered
+func TestRedisLeaseForgetsWorkers(t *testing.T) {
+	for _, driver := range leaseDrivers {
+		t.Run(driver, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := context.Background()
+			addr := leaseAddr(t, driver)
+			queue := "forget_" + uuid.NewString()
+			client := redis.NewClient(&redis.Options{Addr: addr})
+			t.Cleanup(func() { client.Close() })
+			workers := fmt.Sprintf("{%s}:workers", queue)
+			recent := float64(time.Now().Add(-time.Minute).UnixMilli())
+			require.NoError(t, client.ZAdd(ctx, workers, redis.Z{Score: 1, Member: "old"}, redis.Z{Score: recent, Member: "recent"}).Err())
+			require.NoError(t, client.RPush(ctx, fmt.Sprintf("{%s}:processing:old", queue), `{"Name":"task","Args":[{"Type":"int64","Value":7}]}`).Err())
+
+			server := leaseServer(driver, addr, queue)
+			var runs leaseRuns
+			require.NoError(t, server.RegisterTask("task", func(i int64) error {
+				runs.add(i)
+				return nil
+			}))
+			launchLeaseWorker(t, server, 1)
+			assert.Eventually(t, func() bool {
+				return errors.Is(client.ZScore(ctx, workers, "old").Err(), redis.Nil) && len(runs.get()) == 1
+			}, 10*time.Second, 10*time.Millisecond)
+			assert.Equal(t, []int64{7}, runs.get())
+			assert.NoError(t, client.ZScore(ctx, workers, "recent").Err())
 		})
 	}
 }

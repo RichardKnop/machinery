@@ -439,8 +439,8 @@ Tasks then stay in Redis while they are running. Workers renew their lease every
 * Tasks can run more than once, for example if a worker loses its connection to Redis for longer than the lease. Running them again should be safe.
 * Set it for all workers of a queue. Those without it still lose their tasks, and do not recover those of others. Applications which only send tasks do not need it.
 * At least one worker of the same queue has to be running to recover tasks.
-* A task which crashes its worker each time is delivered again and again.
-* If you restrict Redis commands using ACLs, allow workers to use `BLMOVE`, `LMOVE`, `LRANGE`, `LREM`, `LPUSH`, `SET`, `TIME`, `ZADD`, `ZRANGEBYSCORE`, `ZREM`, `ZSCORE`, `EVAL` and `EVALSHA`. Additional keys start with the name of the queue in braces, for example `{machinery_tasks}:workers`.
+* A task is run again up to 3 times after its worker has crashed. Then it fails with `tasks.ErrTooManyRecoveries`, and its error callbacks are sent, as it may be the reason for the crashes. All tasks a worker was running are counted, as it is not known which one crashed it. Change the limit using `MaxRecoveries`, for example if long tasks are often interrupted by replacing servers. There is no limit if it is negative.
+* If you restrict Redis commands using ACLs, allow workers to use `BLMOVE`, `EXISTS`, `LMOVE`, `LPOS`, `LPUSH`, `LRANGE`, `LREM`, `SET`, `TIME`, `ZADD`, `ZRANGEBYSCORE`, `ZREM`, `ZSCORE`, `EVAL` and `EVALSHA`. Additional keys start with the name of the queue in braces, for example `{machinery_tasks}:workers`.
 
 ### Tasks
 
@@ -572,6 +572,7 @@ type Signature struct {
   SQSReceiptHandle            string
   StopTaskDeletionOnError     bool
   IgnoreWhenTaskNotRegistered bool
+  Recoveries                  int
 }
 ```
 
@@ -610,6 +611,8 @@ type Signature struct {
 `StopTaskDeletionOnError` keeps the message of a failed task in SQS, so that it can be moved to a dead-letter queue.
 
 `IgnoreWhenTaskNotRegistered` discards the task if the worker receiving it has not registered it, instead of returning it to the queue.
+
+`Recoveries` is how often the task was delivered again because its worker has crashed. It is set by workers, see [Crashed Workers](#crashed-workers).
 
 #### Supported Types
 
