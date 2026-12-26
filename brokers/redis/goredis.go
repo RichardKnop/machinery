@@ -33,6 +33,7 @@ type BrokerGR struct {
 	consumingMu          sync.RWMutex   // held for reading while consuming
 	processingWG         sync.WaitGroup // use wait group to make sure task processing completes
 	pools                pool.Pools
+	leases               workerLeases
 	redisDelayedTasksKey string
 }
 
@@ -104,6 +105,15 @@ func (b *BrokerGR) StartConsuming(consumerTag string, concurrency int, taskProce
 		return b.GetRetry(), errs.ErrConsumerStopped
 	}
 
+	lease, err := b.leases.start(b.GetConfig(), taskProcessor, getQueueGR(b.GetConfig(), taskProcessor), b.eval, b.strings)
+	if err != nil {
+		b.GetRetryFunc()(b.GetStopChan())
+		if b.GetRetry() {
+			return true, fmt.Errorf("Start lease error: %w", err)
+		}
+		return false, errs.ErrConsumerStopped
+	}
+
 	b.ResetRetryFunc()
 
 	// Messages are only received once there is a slot to run them, so they stay available to
@@ -152,7 +162,7 @@ func (b *BrokerGR) StartConsuming(consumerTag string, concurrency int, taskProce
 			var task []byte
 			var err error
 			if taskProcessor.PreConsumeHandler() {
-				task, err = b.nextTask(getQueueGR(b.GetConfig(), taskProcessor))
+				task, err = b.nextTask(getQueueGR(b.GetConfig(), taskProcessor), lease)
 			}
 			if err != nil && !errors.Is(err, redis.Nil) {
 				pool <- struct{}{}
@@ -232,6 +242,7 @@ func (b *BrokerGR) StopConsuming() {
 
 	// Wait for currently processing tasks to finish as well.
 	b.processingWG.Wait()
+	b.leases.close()
 
 	if err := b.rclient.Close(); err != nil && !errors.Is(err, redis.ErrClosed) {
 		log.Warn("Failed to close the Redis client", "error", err)
@@ -353,7 +364,8 @@ func (b *BrokerGR) consume(deliveries <-chan []byte, pool chan struct{}, taskPro
 			// can be processed concurrently
 			go func() {
 				err := b.consumeOne(d, taskProcessor)
-				if err != nil {
+				requeued := errors.Is(err, errRequeued)
+				if err != nil && !requeued {
 					select {
 					case errorsChan <- err:
 					default:
@@ -363,6 +375,8 @@ func (b *BrokerGR) consume(deliveries <-chan []byte, pool chan struct{}, taskPro
 				if errs.IsRequeueTask(err) {
 					push := func() error { return b.pushMessage(d, taskProcessor) }
 					requeueTask(push, d, b.GetStopChan(), errorPause)
+				} else if lease := b.leases.get(taskProcessor); lease != nil && !requeued {
+					lease.finish(string(d))
 				}
 
 				b.processingWG.Done()
@@ -374,7 +388,8 @@ func (b *BrokerGR) consume(deliveries <-chan []byte, pool chan struct{}, taskPro
 	}
 }
 
-// consumeOne processes a single message using TaskProcessor
+// consumeOne processes a single message using TaskProcessor. It returns errRequeued if the message was
+// requeued instead.
 func (b *BrokerGR) consumeOne(delivery []byte, taskProcessor iface.TaskProcessor) error {
 	signature := new(tasks.Signature)
 	decoder := json.NewDecoder(bytes.NewReader(delivery))
@@ -392,7 +407,7 @@ func (b *BrokerGR) consumeOne(delivery []byte, taskProcessor iface.TaskProcessor
 		log.Info("Task not registered with this worker, requeuing", "message", string(delivery))
 
 		b.requeueMessage(delivery, taskProcessor)
-		return nil
+		return errRequeued
 	}
 
 	log.Debug("Received new message", "message", string(delivery))
@@ -405,7 +420,7 @@ func (b *BrokerGR) consumeOne(delivery []byte, taskProcessor iface.TaskProcessor
 }
 
 // nextTask pops next available task from the default queue
-func (b *BrokerGR) nextTask(queue string) (result []byte, err error) {
+func (b *BrokerGR) nextTask(queue string, lease *workerLease) (result []byte, err error) {
 
 	pollPeriodMilliseconds := 1000 // default poll period for normal tasks
 	if b.GetConfig().Redis != nil {
@@ -415,6 +430,12 @@ func (b *BrokerGR) nextTask(queue string) (result []byte, err error) {
 		}
 	}
 	pollPeriod := time.Duration(pollPeriodMilliseconds) * time.Millisecond
+
+	if lease != nil {
+		return lease.receive(func(queue, processing string) ([]byte, error) {
+			return b.rclient.BLMove(context.Background(), queue, processing, "LEFT", "RIGHT", pollPeriod).Bytes()
+		})
+	}
 
 	items, err := b.rclient.BLPop(context.Background(), pollPeriod, queue).Result()
 	if err != nil {
@@ -465,6 +486,11 @@ func (b *BrokerGR) eval(script string, keys []string, args ...any) (int64, error
 	return redis.NewScript(script).Run(context.Background(), b.rclient, keys, args...).Int64()
 }
 
+// strings runs a command which returns a list of strings
+func (b *BrokerGR) strings(command string, args ...any) ([]string, error) {
+	return b.rclient.Do(context.Background(), append([]any{command}, args...)...).StringSlice()
+}
+
 func (b *BrokerGR) requeueMessage(delivery []byte, taskProcessor iface.TaskProcessor) {
 	if err := b.pushMessage(delivery, taskProcessor); err != nil {
 		log.Error("Failed to requeue a message, it is lost", "message", string(delivery), "error", err)
@@ -473,6 +499,11 @@ func (b *BrokerGR) requeueMessage(delivery []byte, taskProcessor iface.TaskProce
 
 // pushMessage adds a message to the queue of the worker
 func (b *BrokerGR) pushMessage(delivery []byte, taskProcessor iface.TaskProcessor) error {
+	if lease := b.leases.get(taskProcessor); lease != nil {
+		lease.requeue(string(delivery))
+		return nil
+	}
+
 	return b.rclient.RPush(context.Background(), getQueueGR(b.GetConfig(), taskProcessor), delivery).Err()
 }
 

@@ -421,7 +421,26 @@ A worker saves the state of a task before running it. If that fails, for example
 * Tasks can run more than once, so running them again should be safe.
 * If a task has finished, but its result cannot be saved, AMQP and Redis workers do not run it again. SQS and Pub/Sub deliver it again.
 * Quorum queues of RabbitMQ limit how often a message is delivered, by default to 20 times since RabbitMQ 4.0. After that the task is dropped, or moved to a dead letter exchange. Increase `delivery-limit` in a policy to survive longer outages.
-* Redis workers remove a task from Redis when they receive it. If a worker crashes, the tasks it was running are lost.
+
+#### Crashed Workers
+
+If a worker crashes, for example because it runs out of memory, the tasks it was running are delivered to another worker. Redis workers only do this if you set `WorkerLease`, otherwise these tasks are lost:
+
+```go
+Redis: &config.RedisConfig{
+  WorkerLease: 30, // seconds
+},
+```
+
+Tasks then stay in Redis while they are running. Workers renew their lease every third of this time, and if one does not, the others return its tasks to the front of the queue. With 30 seconds, this takes up to about 40 seconds after a crash.
+
+* Redis 6.2 or newer is required.
+* Tasks can run for longer than the lease.
+* Tasks can run more than once, for example if a worker loses its connection to Redis for longer than the lease. Running them again should be safe.
+* Set it for all workers of a queue. Those without it still lose their tasks, and do not recover those of others. Applications which only send tasks do not need it.
+* At least one worker of the same queue has to be running to recover tasks.
+* A task which crashes its worker each time is delivered again and again.
+* If you restrict Redis commands using ACLs, allow workers to use `BLMOVE`, `LMOVE`, `LRANGE`, `LREM`, `LPUSH`, `SET`, `TIME`, `ZADD`, `ZRANGEBYSCORE`, `ZREM`, `ZSCORE`, `EVAL` and `EVALSHA`. Additional keys start with the name of the queue in braces, for example `{machinery_tasks}:workers`.
 
 ### Tasks
 
