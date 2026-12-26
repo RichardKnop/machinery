@@ -107,7 +107,7 @@ func (server *Server) SetConfig(cnf *config.Config) {
 	server.config = cnf
 }
 
-// SetPreTaskHandler Sets pre publish handler
+// SetPreTaskHandler sets a handler which is called before publishing each task
 func (server *Server) SetPreTaskHandler(handler func(*tasks.Signature)) {
 	server.prePublishHandler = handler
 }
@@ -210,7 +210,9 @@ func (server *Server) SendChain(chain *tasks.Chain) (*result.ChainAsyncResult, e
 	return server.SendChainWithContext(context.Background(), chain)
 }
 
-// SendGroupWithContext will inject the trace context in all the signature headers before publishing it
+// SendGroupWithContext will inject the trace context in all the signature headers before publishing it.
+// If publishing some of the tasks fails, it returns the first error, and the results of the others.
+// Results of tasks which were not published are nil.
 func (server *Server) SendGroupWithContext(ctx context.Context, group *tasks.Group, sendConcurrency int) (_ []*result.AsyncResult, err error) {
 	ctx, span := tracing.StartProducer(ctx, "SendGroup", tracing.WorkflowGroup)
 	defer func() { tracing.End(span, err) }()
@@ -223,12 +225,6 @@ func (server *Server) SendGroupWithContext(ctx context.Context, group *tasks.Gro
 		return nil, errors.New("Result backend required")
 	}
 
-	asyncResults := make([]*result.AsyncResult, len(group.Tasks))
-
-	var wg sync.WaitGroup
-	wg.Add(len(group.Tasks))
-	errorsChan := make(chan error, len(group.Tasks)*2)
-
 	// Init group
 	if err := server.backend.InitGroup(group.GroupUUID, group.GetUUIDs()); err != nil {
 		return nil, fmt.Errorf("Init group error: %w", err)
@@ -237,54 +233,47 @@ func (server *Server) SendGroupWithContext(ctx context.Context, group *tasks.Gro
 	// Init the tasks Pending state first
 	for _, signature := range group.Tasks {
 		if err := server.backend.SetStatePending(signature); err != nil {
-			errorsChan <- err
-			continue
+			return nil, err
 		}
 	}
 
-	pool := make(chan struct{}, sendConcurrency)
-	go func() {
-		for i := 0; i < sendConcurrency; i++ {
+	// Before publishing any task, as tasks of a chord share the signature of the callback
+	if server.prePublishHandler != nil {
+		for _, signature := range group.Tasks {
+			server.prePublishHandler(signature)
+		}
+	}
+
+	var (
+		asyncResults = make([]*result.AsyncResult, len(group.Tasks))
+		errorsChan   = make(chan error, len(group.Tasks))
+		pool         = make(chan struct{}, sendConcurrency)
+		wg           sync.WaitGroup
+	)
+	for i, signature := range group.Tasks {
+		if sendConcurrency > 0 {
 			pool <- struct{}{}
 		}
-	}()
 
-	for i, signature := range group.Tasks {
-
-		if sendConcurrency > 0 {
-			<-pool
-		}
-
-		go func(s *tasks.Signature, index int) {
-			defer wg.Done()
-
-			// Publish task
-
-			err := server.broker.Publish(ctx, s)
-
+		wg.Go(func() {
 			if sendConcurrency > 0 {
-				pool <- struct{}{}
+				defer func() { <-pool }()
 			}
 
-			if err != nil {
+			if err := server.broker.Publish(ctx, signature); err != nil {
 				errorsChan <- fmt.Errorf("Publish message error: %w", err)
 				return
 			}
 
-			asyncResults[index] = result.NewAsyncResult(s, server.backend)
-		}(signature, i)
+			asyncResults[i] = result.NewAsyncResult(signature, server.backend)
+		})
 	}
-
-	done := make(chan int)
-	go func() {
-		wg.Wait()
-		done <- 1
-	}()
+	wg.Wait()
 
 	select {
 	case err := <-errorsChan:
 		return asyncResults, err
-	case <-done:
+	default:
 		return asyncResults, nil
 	}
 }

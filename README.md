@@ -1198,14 +1198,21 @@ if err != nil {
 
 ### Upgrading
 
+#### From v2.5
+
+* The handler set by `SetPreTaskHandler` of a server is now also called for tasks of groups and chords. Before, it was only called for single tasks, the first task of chains, and callbacks.
+* `SendGroup` and `SendChord` do not send any tasks if saving their state `PENDING` fails.
+
 #### From v2.4.0
+
+Read the section above too.
 
 * Traces use OpenTelemetry instead of OpenTracing, which is archived. If you use tracing, set the tracer provider and propagator of OpenTelemetry, see [Tracing](#tracing). A global tracer of OpenTracing is not used any more. If your own code still uses OpenTracing, the [bridge](https://pkg.go.dev/go.opentelemetry.io/otel/bridge/opentracing) of OpenTelemetry connects both.
 * Upgrade applications sending and running tasks together to keep their traces connected. Tasks themselves are compatible.
 
 #### From v2.3.0
 
-Read the section above too.
+Read the sections above too.
 
 * If you restrict Redis commands using ACLs, allow workers to use `EVAL` and `EVALSHA`. They are needed for delayed tasks and retries.
 
