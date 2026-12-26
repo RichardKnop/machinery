@@ -352,12 +352,17 @@ func (b *BrokerGR) consume(deliveries <-chan []byte, pool chan struct{}, taskPro
 			// Consume the task inside a goroutine so multiple tasks
 			// can be processed concurrently
 			go func() {
-				if err := b.consumeOne(d, taskProcessor); err != nil {
+				err := b.consumeOne(d, taskProcessor)
+				if err != nil {
 					select {
 					case errorsChan <- err:
 					default:
 						log.Error("Failed to consume a task", "error", err)
 					}
+				}
+				if errs.IsRequeueTask(err) {
+					push := func() error { return b.pushMessage(d, taskProcessor) }
+					requeueTask(push, d, b.GetStopChan(), errorPause)
 				}
 
 				b.processingWG.Done()
@@ -461,9 +466,14 @@ func (b *BrokerGR) eval(script string, keys []string, args ...any) (int64, error
 }
 
 func (b *BrokerGR) requeueMessage(delivery []byte, taskProcessor iface.TaskProcessor) {
-	if err := b.rclient.RPush(context.Background(), getQueueGR(b.GetConfig(), taskProcessor), delivery).Err(); err != nil {
+	if err := b.pushMessage(delivery, taskProcessor); err != nil {
 		log.Error("Failed to requeue a message, it is lost", "message", string(delivery), "error", err)
 	}
+}
+
+// pushMessage adds a message to the queue of the worker
+func (b *BrokerGR) pushMessage(delivery []byte, taskProcessor iface.TaskProcessor) error {
+	return b.rclient.RPush(context.Background(), getQueueGR(b.GetConfig(), taskProcessor), delivery).Err()
 }
 
 func getQueueGR(config *config.Config, taskProcessor iface.TaskProcessor) string {

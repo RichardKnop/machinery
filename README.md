@@ -414,6 +414,15 @@ Each worker will only consume registered tasks. For each task on the queue the W
 in a goroutine. Use the second parameter of `server.NewWorker` to limit the number of concurrently running Worker.Process()
 calls (per worker). Example: 1 will serialize task execution while 0 makes the number of concurrently executed tasks unlimited (default).
 
+#### Unavailable Result Backend
+
+A worker saves the state of a task before running it. If that fails, for example because the result backend is not available, the task is not run and returned to its queue. The same happens if a failed task cannot be sent again to retry it. In this case it runs again without waiting for its `RetryTimeout`, and the attempt is not counted. AMQP and Redis workers wait for a second before continuing.
+
+* Tasks can run more than once, so running them again should be safe.
+* If a task has finished, but its result cannot be saved, AMQP and Redis workers do not run it again. SQS and Pub/Sub deliver it again.
+* Quorum queues of RabbitMQ limit how often a message is delivered, by default to 20 times since RabbitMQ 4.0. After that the task is dropped, or moved to a dead letter exchange. Increase `delivery-limit` in a policy to survive longer outages.
+* Redis workers remove a task from Redis when they receive it. If a worker crashes, the tasks it was running are lost.
+
 ### Tasks
 
 Tasks are a building block of Machinery applications. A task is a function which defines what happens when a worker receives a message.
@@ -1200,6 +1209,7 @@ if err != nil {
 
 #### From v2.5
 
+* AMQP and Redis workers return a task to its queue if its state cannot be saved before running it, or if it cannot be sent again to retry it. Before, the task was lost. See [Unavailable Result Backend](#unavailable-result-backend).
 * The handler set by `SetPreTaskHandler` of a server is now also called for tasks of groups and chords. Before, it was only called for single tasks, the first task of chains, and callbacks.
 * `SendGroup` and `SendChord` do not send any tasks if saving their state `PENDING` fails.
 
