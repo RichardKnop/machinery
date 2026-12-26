@@ -48,6 +48,9 @@ type connectionKey struct {
 	bindingKey string
 }
 
+// requeuePause is how long to wait before returning a task to the queue after an error
+const requeuePause = time.Second
+
 // errDeliveriesClosed is returned when the channel to RabbitMQ is closed for an unknown reason
 var errDeliveriesClosed = errors.New("Channel receiving messages is closed")
 
@@ -434,6 +437,16 @@ func (b *Broker) consumeOne(delivery amqp.Delivery, taskProcessor iface.TaskProc
 	log.Debug("Received new message", "message", string(delivery.Body))
 
 	err := taskProcessor.Process(signature)
+	if errs.IsRequeueTask(err) {
+		// Wait first, as RabbitMQ delivers the message again straight away
+		select {
+		case <-b.GetStopChan():
+		case <-time.After(requeuePause):
+		}
+		log.Warn("Requeuing a task", "task_uuid", signature.UUID, "error", err)
+		b.nack(delivery, false, true)
+		return err
+	}
 	if ack {
 		if ackErr := delivery.Ack(multiple); ackErr != nil {
 			log.Error("Failed to ack a task, it may be delivered again", "task_uuid", signature.UUID, "error", ackErr)

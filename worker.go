@@ -160,7 +160,7 @@ func (worker *Worker) Process(signature *tasks.Signature) (err error) {
 
 	// Update task state to RECEIVED
 	if err = worker.server.GetBackend().SetStateReceived(signature); err != nil {
-		return fmt.Errorf("Set state to 'received' for task %s returned error: %w", signature.UUID, err)
+		return errs.NewErrRequeueTask(fmt.Errorf("Set state to 'received' for task %s returned error: %w", signature.UUID, err))
 	}
 
 	// The span belongs to the trace which sent the task. It ends after sending retries and
@@ -189,7 +189,7 @@ func (worker *Worker) Process(signature *tasks.Signature) (err error) {
 
 	// Update task state to STARTED
 	if err = worker.server.GetBackend().SetStateStarted(signature); err != nil {
-		return fmt.Errorf("Set state to 'started' for task %s returned error: %w", signature.UUID, err)
+		return errs.NewErrRequeueTask(fmt.Errorf("Set state to 'started' for task %s returned error: %w", signature.UUID, err))
 	}
 
 	//Run handler before the task is called
@@ -236,7 +236,7 @@ func (worker *Worker) Process(signature *tasks.Signature) (err error) {
 func (worker *Worker) taskRetry(ctx context.Context, signature *tasks.Signature) error {
 	// Update task state to RETRY
 	if err := worker.server.GetBackend().SetStateRetry(signature); err != nil {
-		return fmt.Errorf("Set state to 'retry' for task %s returned error: %w", signature.UUID, err)
+		return errs.NewErrRequeueTask(fmt.Errorf("Set state to 'retry' for task %s returned error: %w", signature.UUID, err))
 	}
 
 	// Decrement the retry counter, we won't retry again when there are none left
@@ -252,8 +252,10 @@ func (worker *Worker) taskRetry(ctx context.Context, signature *tasks.Signature)
 	log.Warn("Task failed, going to retry", "task_uuid", signature.UUID, "task", signature.Name, "retry_in", time.Second*time.Duration(signature.RetryTimeout))
 
 	// Send the task back to the queue
-	_, err := worker.server.SendTaskWithContext(ctx, signature)
-	return err
+	if _, err := worker.server.SendTaskWithContext(ctx, signature); err != nil {
+		return errs.NewErrRequeueTask(err)
+	}
+	return nil
 }
 
 // decrementRetryCount counts a retry, if their number is limited
@@ -270,7 +272,7 @@ func decrementRetryCount(signature *tasks.Signature) {
 func (worker *Worker) retryTaskIn(ctx context.Context, signature *tasks.Signature, retryIn time.Duration) error {
 	// Update task state to RETRY
 	if err := worker.server.GetBackend().SetStateRetry(signature); err != nil {
-		return fmt.Errorf("Set state to 'retry' for task %s returned error: %w", signature.UUID, err)
+		return errs.NewErrRequeueTask(fmt.Errorf("Set state to 'retry' for task %s returned error: %w", signature.UUID, err))
 	}
 
 	decrementRetryCount(signature)
@@ -282,8 +284,10 @@ func (worker *Worker) retryTaskIn(ctx context.Context, signature *tasks.Signatur
 	log.Warn("Task failed, going to retry", "task_uuid", signature.UUID, "task", signature.Name, "retry_in", retryIn)
 
 	// Send the task back to the queue
-	_, err := worker.server.SendTaskWithContext(ctx, signature)
-	return err
+	if _, err := worker.server.SendTaskWithContext(ctx, signature); err != nil {
+		return errs.NewErrRequeueTask(err)
+	}
+	return nil
 }
 
 // taskSucceeded updates the task state and triggers success callbacks or a
