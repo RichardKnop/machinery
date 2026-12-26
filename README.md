@@ -24,6 +24,8 @@ Machinery is an asynchronous task queue/job queue based on distributed message p
 * [Tracing](#tracing)
 * [Server](#server)
 * [Workers](#workers)
+  * [Unavailable Result Backend](#unavailable-result-backend)
+  * [Crashed Workers](#crashed-workers)
 * [Tasks](#tasks)
   * [Registering Tasks](#registering-tasks)
   * [Signatures](#signatures)
@@ -31,6 +33,7 @@ Machinery is an asynchronous task queue/job queue based on distributed message p
   * [Sending Tasks](#sending-tasks)
   * [Delayed Tasks](#delayed-tasks)
   * [Retry Tasks](#retry-tasks)
+  * [Cancel Tasks](#cancel-tasks)
   * [Get Pending Tasks](#get-pending-tasks)
   * [Keeping Results](#keeping-results)
   * [Error Handling](#error-handling)
@@ -44,6 +47,7 @@ Machinery is an asynchronous task queue/job queue based on distributed message p
   * [Periodic Chains](#periodic-chains)
   * [Periodic Chords](#periodic-chords)
 * [Upgrading](#upgrading)
+  * [From v2.5](#from-v25)
   * [From v2.4.0](#from-v240)
   * [From v2.3.0](#from-v230)
   * [From v2.2.0](#from-v220)
@@ -719,6 +723,36 @@ func (e *RateLimitError) RetryIn() time.Duration {
 
 If `RetryCount` is set, it limits these retries too. Otherwise the task is retried each time it returns this error.
 
+#### Cancel Tasks
+
+Set `TaskCancellation` in the configuration of all workers, and of applications cancelling tasks:
+
+```go
+cnf := &config.Config{
+  TaskCancellation: true,
+  // ...
+}
+```
+
+You can then cancel a task using its UUID, or all tasks of a workflow:
+
+```go
+err := server.CancelTask(signature.UUID)
+err := server.CancelGroup(group)
+err := server.CancelChain(chain)
+err := server.CancelChord(chord)
+```
+
+Workers do not run a cancelled task, including delayed tasks and retries. Its state changes to `REVOKED`, and getting its result returns `tasks.ErrCancelled`. No success or error callbacks are sent, and neither are the next tasks of a chain, or the callback of a chord.
+
+* Tasks which have started or finished already are not stopped.
+* A task stays in its queue until a worker receives it.
+* The Redis and eager result backends are supported. For others, `ErrCancellationNotSupported` is returned.
+* Workers read from the result backend once more for each task.
+* Older versions do not know the state `REVOKED`. If they wait for the result of a cancelled task, they do so forever, or until their timeout. Before cancelling tasks, upgrade all applications reading results.
+* A cancellation is kept for 7 days. If you delay tasks for longer, increase `CancellationsExpireIn`, which is in seconds. Otherwise they run after all.
+* If you set the `UUID` of tasks yourself, do not use the UUID of a cancelled task again during this time.
+
 #### Get Pending Tasks
 
 Tasks currently waiting in the queue to be consumed by workers can be inspected, e.g.:
@@ -747,6 +781,8 @@ const (
 	StateSuccess = "SUCCESS"
 	// StateFailure - when processing of the task fails
 	StateFailure = "FAILURE"
+	// StateRevoked - when the task was cancelled before it has finished
+	StateRevoked = "REVOKED"
 )
 ```
 
@@ -803,6 +839,7 @@ There are couple of convenient methods to inspect the task status:
 asyncResult.GetState().IsCompleted()
 asyncResult.GetState().IsSuccess()
 asyncResult.GetState().IsFailure()
+asyncResult.GetState().IsRevoked()
 ```
 
 You can also do a synchronous blocking call to wait for a task result:

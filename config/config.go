@@ -15,6 +15,8 @@ import (
 const (
 	// DefaultResultsExpireIn is a default time used to expire task states and group metadata from the backend
 	DefaultResultsExpireIn = 3600
+	// DefaultCancellationsExpireIn is the default of CancellationsExpireIn, which is 7 days
+	DefaultCancellationsExpireIn = 7 * 24 * 3600
 )
 
 var (
@@ -72,6 +74,14 @@ type Config struct {
 	// NoUnixSignals - when set disables signal handling in machinery
 	NoUnixSignals bool            `yaml:"no_unix_signals" envconfig:"NO_UNIX_SIGNALS"`
 	DynamoDB      *DynamoDBConfig `yaml:"dynamodb"`
+
+	// TaskCancellation makes workers check whether a task was cancelled before running it. It is
+	// needed for cancelling tasks, and has to be set for all workers.
+	TaskCancellation bool `yaml:"task_cancellation" envconfig:"TASK_CANCELLATION"`
+	// CancellationsExpireIn is how long to remember that a task was cancelled, in seconds. A task
+	// which is delayed for longer runs after all.
+	// Default: 604800 (7 days)
+	CancellationsExpireIn int `yaml:"cancellations_expire_in" envconfig:"CANCELLATIONS_EXPIRE_IN"`
 }
 
 // QueueBindingArgs arguments which are used when binding to the exchange

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/RichardKnop/machinery/v2/backends/iface"
 	"github.com/RichardKnop/machinery/v2/common"
@@ -48,7 +49,11 @@ type Backend struct {
 	mutex  sync.RWMutex // protects groups and tasks
 	groups map[string][]string
 	tasks  map[string][]byte
+
+	cancelled map[string]time.Time // when to forget that a task was cancelled
 }
+
+var _ iface.TaskCanceller = (*Backend)(nil)
 
 // New creates EagerBackend instance
 func New() iface.Backend {
@@ -56,6 +61,8 @@ func New() iface.Backend {
 		Backend: common.NewBackend(new(config.Config)),
 		groups:  make(map[string][]string),
 		tasks:   make(map[string][]byte),
+
+		cancelled: make(map[string]time.Time),
 	}
 }
 
@@ -155,6 +162,58 @@ func (b *Backend) SetStateSuccess(signature *tasks.Signature, results []*tasks.T
 func (b *Backend) SetStateFailure(signature *tasks.Signature, err string) error {
 	state := tasks.NewFailureTaskState(signature, err)
 	return b.updateState(state)
+}
+
+// CancelTask saves that a task is cancelled, see iface.TaskCanceller
+func (b *Backend) CancelTask(taskUUID string, expiresIn time.Duration) error {
+	b.mutex.Lock()
+	defer b.mutex.Unlock()
+
+	now := time.Now()
+	for uuid, expires := range b.cancelled {
+		if now.After(expires) {
+			delete(b.cancelled, uuid)
+		}
+	}
+	b.cancelled[taskUUID] = now.Add(expiresIn)
+
+	msg, ok := b.tasks[taskUUID]
+	if !ok {
+		return nil
+	}
+	state := new(tasks.TaskState)
+	if err := json.Unmarshal(msg, state); err != nil {
+		return fmt.Errorf("Failed to unmarshal task state %s: %w", msg, err)
+	}
+	if state.State != tasks.StatePending && state.State != tasks.StateRetry {
+		return nil
+	}
+	state.State = tasks.StateRevoked
+	msg, err := json.Marshal(state)
+	if err != nil {
+		return fmt.Errorf("Marshal task state error: %w", err)
+	}
+	b.tasks[taskUUID] = msg
+	return nil
+}
+
+// CancelledTasks returns those of the given tasks which are cancelled
+func (b *Backend) CancelledTasks(taskUUIDs ...string) ([]string, error) {
+	b.mutex.RLock()
+	defer b.mutex.RUnlock()
+
+	var cancelled []string
+	for _, uuid := range taskUUIDs {
+		if expires, ok := b.cancelled[uuid]; ok && time.Now().Before(expires) {
+			cancelled = append(cancelled, uuid)
+		}
+	}
+	return cancelled, nil
+}
+
+// SetStateRevoked updates task state to REVOKED
+func (b *Backend) SetStateRevoked(signature *tasks.Signature) error {
+	return b.updateState(tasks.NewRevokedTaskState(signature))
 }
 
 // GetState returns the latest task state

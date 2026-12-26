@@ -1,6 +1,8 @@
 package iface
 
 import (
+	"time"
+
 	"github.com/RichardKnop/machinery/v2/tasks"
 )
 
@@ -25,4 +27,17 @@ type Backend interface {
 	IsAMQP() bool
 	PurgeState(taskUUID string) error
 	PurgeGroupMeta(groupUUID string) error
+}
+
+// TaskCanceller is implemented by backends which support cancelling tasks. Use a type assertion to
+// get it from a Backend.
+type TaskCanceller interface {
+	// CancelTask saves that a task is cancelled, and keeps this for the given time. It is separate
+	// from the state, which workers change without reading it. The state is only changed to REVOKED if
+	// it is still PENDING or RETRY, in one step. The task does not have to exist.
+	CancelTask(taskUUID string, expiresIn time.Duration) error
+	// CancelledTasks returns those of the given tasks which are cancelled
+	CancelledTasks(taskUUIDs ...string) ([]string, error)
+	// SetStateRevoked is called by a worker instead of running a cancelled task
+	SetStateRevoked(signature *tasks.Signature) error
 }

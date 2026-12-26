@@ -28,4 +28,10 @@ func TestTaskStateIsCompleted(t *testing.T) {
 
 	taskState.State = tasks.StateFailure
 	assert.True(t, taskState.IsCompleted())
+	assert.False(t, taskState.IsRevoked())
+
+	taskState.State = tasks.StateRevoked
+	assert.True(t, taskState.IsCompleted())
+	assert.True(t, taskState.IsRevoked())
+	assert.False(t, taskState.IsFailure())
 }

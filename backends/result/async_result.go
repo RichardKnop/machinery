@@ -90,6 +90,10 @@ func (asyncResult *AsyncResult) Touch() ([]reflect.Value, error) {
 		return nil, errors.New(asyncResult.taskState.Error)
 	}
 
+	if asyncResult.taskState.IsRevoked() {
+		return nil, tasks.ErrCancelled
+	}
+
 	if asyncResult.taskState.IsSuccess() {
 		return tasks.ReflectTaskResults(asyncResult.taskState.Results)
 	}

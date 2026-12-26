@@ -88,6 +88,9 @@ func (worker *Worker) LaunchAsync(errorsChan chan<- error) {
 		))
 	}
 	log.Info("Launching a worker", settings...)
+	if cnf.TaskCancellation && worker.server.canceller() == nil {
+		log.Warn("Tasks cannot be cancelled", "error", ErrCancellationNotSupported)
+	}
 
 	var signalWG sync.WaitGroup
 	// Goroutine to start broker consumption and handle retries when broker connection dies
@@ -176,6 +179,12 @@ func (worker *Worker) Process(signature *tasks.Signature) (err error) {
 		span.End()
 	}()
 
+	// After changing the state, as it would show that the task is cancelled otherwise if that
+	// happened in between
+	if cancelled, err := worker.skipCancelled(signature); cancelled || err != nil {
+		return err
+	}
+
 	if worker.recoveredTooOften(signature) {
 		tracing.Fail(span, tasks.ErrTooManyRecoveries)
 		err := worker.taskFailed(ctx, signature, tasks.ErrTooManyRecoveries)
@@ -244,6 +253,28 @@ func (worker *Worker) Process(signature *tasks.Signature) (err error) {
 	}
 
 	return worker.taskSucceeded(ctx, signature, results)
+}
+
+// skipCancelled returns whether a task is cancelled, and saves this as its state
+func (worker *Worker) skipCancelled(signature *tasks.Signature) (bool, error) {
+	canceller := worker.server.canceller()
+	if canceller == nil {
+		return false, nil
+	}
+
+	cancelled, err := canceller.CancelledTasks(signature.UUID)
+	if err != nil {
+		return false, errs.NewErrRequeueTask(fmt.Errorf("Check whether task %s is cancelled error: %w", signature.UUID, err))
+	}
+	if len(cancelled) == 0 {
+		return false, nil
+	}
+
+	if err := canceller.SetStateRevoked(signature); err != nil {
+		return true, errs.NewErrRequeueTask(fmt.Errorf("Set state to 'revoked' for task %s returned error: %w", signature.UUID, err))
+	}
+	log.Info("Not running a cancelled task", "task_uuid", signature.UUID, "task", signature.Name)
+	return true, nil
 }
 
 // recoveredTooOften returns whether a task must not run again, as it may be crashing its workers

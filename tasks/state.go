@@ -15,6 +15,8 @@ const (
 	StateSuccess = "SUCCESS"
 	// StateFailure - when processing of the task fails
 	StateFailure = "FAILURE"
+	// StateRevoked - when the task was cancelled before it has finished
+	StateRevoked = "REVOKED"
 )
 
 // TaskState represents a state of a task
@@ -92,10 +94,24 @@ func NewRetryTaskState(signature *Signature) *TaskState {
 	}
 }
 
-// IsCompleted returns true if state is SUCCESS or FAILURE,
-// i.e. the task has finished processing and either succeeded or failed.
+// NewRevokedTaskState returns the state of a task which was cancelled
+func NewRevokedTaskState(signature *Signature) *TaskState {
+	return &TaskState{
+		TaskUUID: signature.UUID,
+		TaskName: signature.Name,
+		State:    StateRevoked,
+	}
+}
+
+// IsCompleted returns true if state is SUCCESS, FAILURE or REVOKED,
+// i.e. the task has finished processing and either succeeded or failed, or was cancelled.
 func (taskState *TaskState) IsCompleted() bool {
-	return taskState.IsSuccess() || taskState.IsFailure()
+	return taskState.IsSuccess() || taskState.IsFailure() || taskState.IsRevoked()
+}
+
+// IsRevoked returns true if state is REVOKED
+func (taskState *TaskState) IsRevoked() bool {
+	return taskState.State == StateRevoked
 }
 
 // IsSuccess returns true if state is SUCCESS
